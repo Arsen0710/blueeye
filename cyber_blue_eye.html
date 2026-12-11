@@ -1,0 +1,1784 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>cyber blue ascii eye — live wallpaper</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #000; overscroll-behavior: none;
+  }
+  body { position: fixed; inset: 0; cursor: default; }
+  #eye {
+    position: fixed; inset: 0; display: block;
+    width: 100vw; height: 100vh; background: #000;
+  }
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+
+  /* тонкая координатная сетка окружения поверх ASCII-фона */
+  #gridlines {
+    background-image:
+      repeating-linear-gradient(90deg, rgba(60, 152, 200, 0.050) 0 1px, transparent 1px 96px),
+      repeating-linear-gradient(0deg, rgba(60, 152, 200, 0.038) 0 1px, transparent 1px 96px);
+    opacity: 0.85;
+  }
+  /* виньетка: глаз остаётся центром композиции */
+  #vignette {
+    background:
+      radial-gradient(115% 92% at 50% 48%, rgba(0, 0, 0, 0) 34%,
+                      rgba(0, 0, 0, 0.42) 74%, rgba(0, 0, 0, 0.82) 100%);
+    mix-blend-mode: multiply;
+  }
+
+  #hud {
+    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 1.08vmin, 15px);
+    line-height: 1.32;
+    letter-spacing: 0.055em;
+    color: rgba(92, 170, 208, 0.46);
+    text-shadow: 0 0 14px rgba(0, 128, 200, 0.22);
+    white-space: pre;
+  }
+  #hud .k { color: rgba(120, 214, 248, 0.62); }
+  #hud .d { color: rgba(58, 122, 160, 0.36); }
+
+  #hudTL { position: absolute; left: clamp(18px, 2.1vmin, 34px); top: clamp(15px, 1.7vmin, 28px); }
+  #hudBL { position: absolute; left: clamp(18px, 2.1vmin, 34px); bottom: clamp(15px, 1.7vmin, 26px); }
+  #hudBR { position: absolute; right: clamp(18px, 2.1vmin, 34px); bottom: clamp(15px, 1.7vmin, 26px); text-align: right; }
+  #hudTC { position: absolute; top: clamp(15px, 1.7vmin, 28px); left: 50%; transform: translateX(-50%); text-align: center; }
+
+  .corner {
+    position: absolute; width: clamp(18px, 2.4vmin, 40px); height: clamp(18px, 2.4vmin, 40px);
+    border: 0 solid rgba(96, 190, 238, 0.20);
+  }
+  .corner.tl { left: clamp(10px, 1.1vmin, 20px); top: clamp(10px, 1.1vmin, 20px); border-left-width: 1px; border-top-width: 1px; }
+  .corner.tr { right: clamp(10px, 1.1vmin, 20px); top: clamp(10px, 1.1vmin, 20px); border-right-width: 1px; border-top-width: 1px; }
+  .corner.bl { left: clamp(10px, 1.1vmin, 20px); bottom: clamp(10px, 1.1vmin, 20px); border-left-width: 1px; border-bottom-width: 1px; }
+  .corner.br { right: clamp(10px, 1.1vmin, 20px); bottom: clamp(10px, 1.1vmin, 20px); border-right-width: 1px; border-bottom-width: 1px; }
+
+  #paused {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    font: 500 clamp(11px, 1.3vmin, 18px)/1.4 Consolas, monospace;
+    color: rgba(110, 200, 240, 0.5); letter-spacing: 0.25em;
+  }
+</style>
+</head>
+<body>
+  <canvas id="eye"></canvas>
+  <div class="layer" id="vignette"></div>
+  <div class="layer" id="gridlines"></div>
+  <div class="layer" id="hud">
+    <div class="corner tl"></div><div class="corner tr"></div>
+    <div class="corner bl"></div><div class="corner br"></div>
+    <div id="hudTL"></div>
+    <div id="hudBL"></div>
+    <div id="hudBR"></div>
+    <div id="hudTC"></div>
+  </div>
+  <div id="paused">PAUSED</div>
+
+<script>
+(() => {
+'use strict';
+
+
+/* =========================================================================
+   cyber_blue_eye.html
+   -------------------------------------------------------------------------
+   Ледяной кибер-глаз: тот же 3D-визуал и та же математика, что в
+   cyber_blue_eye_v2.py, но полностью автономно в браузере.
+
+   * сетка ASCII-ячеек; каждый кадр луч-кастинг сферы глазного яблока,
+     нормали пересчитываются -> физичное затенение белка, радужки, зрачка;
+   * ледяная палитра v2: белый белок, глубокий чёрный зрачок, циановая
+     радужка с тёмно-синим лимбом, светлые волокна, свечение и глитч;
+   * наклонный разрез глаз (~13 град), ASCII-ресницы сверху/снизу, которые
+     идут параллельно этому наклону, естественное моргание (по таймеру и по
+     SPACE); клик мыши вспышку/глитч больше НЕ запускает — обработчик
+     pointerdown/mousedown полностью снят; палитра остаётся ледяной;
+   * глаз плавно следит за курсором по всему рабочему столу (пружина +
+     микросаккады), при простое — автономный дрейф взгляда;
+   * кибер-окружение на весь экран: тёмный градиент, тонкие сетки,
+     дрейфующие микросимволы кода, телеметрия по краям;
+   * рендер: WebGL-композитор (ASCII-глифы как альфа-маски) с
+     Canvas2D-фолбэком; 60 FPS, полная адаптация под любой экран.
+   ========================================================================= */
+
+/* ------------------------------------------------------------------ */
+/*  Константы сцены (перенос из cyber_blue_eye_v2.py)                  */
+/* ------------------------------------------------------------------ */
+
+const RAMP = " .'`,:;-~=+*oO#%@";          // палитра плотности (17 глифов)
+const LASH_GLYPHS = "|/'\\`(";             // только для ресниц (6 глифов)
+
+const EYE_R = 1.0;                          // радиус глазного яблока
+const CAM_DIST = 3.3;                       // расстояние до камеры
+const PLANE_H = 1.42;                       // половина высоты картинной плоскости
+const IRIS_ANGLE = 0.58;                    // угловой радиус радужки, рад (~33 град)
+const TILT_DEG = 13.0;                      // художественный наклон разреза глаз
+/* тот же угол в радианах и его cos/sin: им пользуются и разрез век,
+   и координаты отрисовки ресниц (ресницы обязаны идти параллельно веку) */
+const TILT_RAD = TILT_DEG * Math.PI / 180;
+const TILT_CA = Math.cos(TILT_RAD);
+const TILT_SA = Math.sin(TILT_RAD);
+
+/* eyeCellsAcross — сколько ASCII-ячеек приходится на диаметр глаза,
+   чтобы на любом 4K/8K плотность глифов оставалась одинаковой. */
+const CFG = {
+  eyeCellsAcross: 112,
+  charRatio: 1.8,          // высота ячейки / ширина ячейки
+  maxCols: 480,
+  maxRows: 190
+};
+
+/* нормализованный свет и half-vector для блика роговицы */
+const LIGHT = norm3([-0.42, -0.62, 0.86]);
+const HALF = norm3([LIGHT[0], LIGHT[1], LIGHT[2] + 1.0]);
+
+/* ледяная циановая палитра (RGB 0..255) */
+const C_SCLERA_LIGHT = [250, 254, 255];
+const C_SCLERA_SHADE = [172, 202, 232];
+const C_IRIS_DEEP    = [3, 10, 42];       // тёмно-синий ободок
+const C_IRIS_MID     = [22, 118, 210];    // насыщенный синий
+const C_IRIS_HOT     = [112, 236, 255];   // циан у зрачка
+const C_IRIS_ICE     = [150, 232, 255];   // светлые волокна
+const C_PUPIL        = [2, 4, 9];         // глубокий чёрный
+const C_LID          = [3, 6, 12];
+const C_LID_GLOW     = [14, 84, 140];
+const C_RIM          = [156, 240, 255];
+const C_VEIN         = [46, 122, 186];
+const C_GLITCH       = [0, 236, 255];
+const C_SPEC         = [255, 255, 255];
+const C_LASH         = [92, 210, 246];
+const C_GRID         = [20, 70, 104];
+const C_CODE         = [34, 146, 194];
+const C_HALO         = [8, 62, 118];
+
+const BAYER8 = [
+  [0, 32, 8, 40, 2, 34, 10, 42],
+  [48, 16, 56, 24, 50, 18, 58, 26],
+  [12, 44, 4, 36, 14, 46, 6, 38],
+  [60, 28, 52, 20, 62, 30, 54, 22],
+  [3, 35, 11, 43, 1, 33, 9, 41],
+  [51, 19, 59, 27, 49, 17, 57, 25],
+  [15, 47, 7, 39, 13, 45, 5, 37],
+  [63, 31, 55, 23, 61, 29, 53, 21]
+];
+
+/* ------------------------------------------------------------------ */
+/*  Мелкая математика                                                  */
+/* ------------------------------------------------------------------ */
+
+function norm3(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+const clamp = (v, a, b) => (v < a ? a : (v > b ? b : v));
+const fract = (v) => v - Math.floor(v);
+
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function easeInOut(x) {
+  x = clamp(x, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+/* Детерминированный шум 0..1 из индекса (как hash01 в Python) */
+function hash01(i) {
+  return fract(Math.sin(i * 12.9898 + 78.233) * 43758.5453);
+}
+/* mulberry32: быстрый сидированный ГПСЧ для декора и анимации */
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function rng() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function makeGauss(rng) {
+  return () => {
+    const u = Math.max(1e-9, rng());
+    const v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+}
+
+const QMAP = new Uint8Array(256);          // 8bit -> 4bit-квантованный 8bit
+for (let i = 0; i < 256; i++) QMAP[i] = Math.round(((i * 16 / 256) | 0) * 255 / 15);
+
+const clampByte = (v) => (v < 0 ? 0 : (v > 255 ? 255 : v));
+const rgbStr = (r, g, b) => "rgb(" + r + "," + g + "," + b + ")";
+
+let canvas = document.getElementById("eye");
+const hudTL = document.getElementById("hudTL");
+const hudBL = document.getElementById("hudBL");
+const hudBR = document.getElementById("hudBR");
+const hudTC = document.getElementById("hudTC");
+const pausedEl = document.getElementById("paused");
+const isLively = typeof window.lively !== "undefined";
+
+/* ------------------------------------------------------------------ */
+/*  Атлас глифов: растеризация, сортировка по покрытию, char_bounds     */
+/* ------------------------------------------------------------------ */
+
+const FONT_STACK = 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace';
+
+const atlas = {
+  canvas: null,
+  cellW: 8,
+  cellH: 16,
+  fontPx: 14,
+  cols: 8,
+  rows: 3,
+  glyphs: [],            // порядок = индекс глифа в атласе
+  ramp: "",              // рампа, отсортированная по покрытию
+  bounds: null,          // Float32Array(17) — пороги плотности
+  index: new Map(),      // символ -> индекс глифа
+  pipe: 0, slash: 0, baslash: 0, quote: 0, backtick: 0, minus: 0, plus: 0
+};
+
+function buildAtlas(cellW, cellH) {
+  const cellWi = Math.max(4, Math.round(cellW));
+  const cellHi = Math.max(6, Math.round(cellH));
+  const fontPx = Math.max(6, Math.round(cellHi * 0.98));
+  const rampChars = RAMP.split("");
+  const lashChars = LASH_GLYPHS.split("");
+  const all = rampChars.concat(lashChars);
+  const colsA = 8;
+  const rowsA = Math.ceil(all.length / colsA);
+
+  /* 1) измеряем покрытие каждого глифа на временном холсте */
+  const tmp = document.createElement("canvas");
+  tmp.width = colsA * cellWi;
+  tmp.height = rowsA * cellHi;
+  const tctx = tmp.getContext("2d", { willReadFrequently: true });
+  tctx.clearRect(0, 0, tmp.width, tmp.height);
+  tctx.font = '700 ' + fontPx + 'px ' + FONT_STACK;
+  tctx.textAlign = "center";
+  tctx.textBaseline = "middle";
+  tctx.fillStyle = "#fff";
+
+  const cov = new Array(all.length);
+  for (let i = 0; i < all.length; i++) {
+    const gx = (i % colsA) * cellWi;
+    const gy = ((i / colsA) | 0) * cellHi;
+    tctx.fillText(all[i], gx + cellWi * 0.5, gy + cellHi * 0.53);
+    const px = tctx.getImageData(gx, gy, cellWi, cellHi).data;
+    let sum = 0;
+    for (let k = 3; k < px.length; k += 4) sum += px[k];
+    cov[i] = sum / (255 * cellWi * cellHi);
+  }
+
+  /* 2) плотная рампа сортируется по покрытию -> индексы глифов */
+  const order = rampChars.map((_, i) => i);
+  order.sort((a, b) => cov[a] - cov[b]);
+  const sortedRamp = order.map((i) => rampChars[i]);
+  atlas.glyphs = sortedRamp.concat(lashChars);
+  atlas.ramp = sortedRamp.join("");
+
+  const nr = sortedRamp.length;
+  const bounds = new Float32Array(nr);
+  bounds[0] = -1;
+  for (let i = 1; i < nr; i++) {
+    bounds[i] = 0.5 * (cov[order[i]] + cov[order[i - 1]]);
+    if (bounds[i] <= bounds[i - 1]) bounds[i] = bounds[i - 1] + 1e-4;
+  }
+  atlas.bounds = bounds;
+
+  /* 3) рисуем финальный атлас уже в порядке индексов */
+  const cv = document.createElement("canvas");
+  cv.width = colsA * cellWi;
+  cv.height = rowsA * cellHi;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.font = '700 ' + fontPx + 'px ' + FONT_STACK;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#fff";
+  for (let i = 0; i < atlas.glyphs.length; i++) {
+    const gx = (i % colsA) * cellWi;
+    const gy = ((i / colsA) | 0) * cellHi;
+    ctx.fillText(atlas.glyphs[i], gx + cellWi * 0.5, gy + cellHi * 0.53);
+  }
+
+  atlas.canvas = cv;
+  atlas.cellW = cellWi;
+  atlas.cellH = cellHi;
+  atlas.fontPx = fontPx;
+  atlas.cols = colsA;
+  atlas.rows = rowsA;
+
+  atlas.index.clear();
+  for (let i = 0; i < atlas.glyphs.length; i++) atlas.index.set(atlas.glyphs[i], i);
+  const idx = (ch, dflt) => (atlas.index.has(ch) ? atlas.index.get(ch) : dflt);
+  atlas.pipe = idx("|", 0);
+  atlas.slash = idx("/", 0);
+  atlas.baslash = idx("\\", 0);
+  atlas.quote = idx("'", 0);
+  atlas.backtick = idx("`", 0);
+  atlas.minus = idx("-", 0);
+  atlas.plus = idx("+", 0);
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Сетка кадра: геометрия картинной плоскости и статичный декор        */
+/* ------------------------------------------------------------------ */
+
+const G = {
+  W: 0, H: 0, cols: 0, rows: 0, n: 0,
+  cellW: 0, cellH: 0, aspect: 1, dpr: 1,
+  c0: 0, c1: 0, r0: 0, r1: 0,
+  lashStep: 0, lashStepLo: 0,
+  PX: null, PY: null, PXR: null, PYR: null,
+  DX: null, DY: null, DZ: null,
+  AP_UP: null, AP_LO: null, AP_CORNER: null,
+  DECO_MASK: null, DECO_GI: null, DECO_LUM: null,
+  DECO_R: null, DECO_G: null, DECO_B: null,
+  BG_LUM: null, DITHER: null, VIGNETTE: null,
+  GRAIN: [], SCAN: [],
+  data: null
+};
+
+function buildGrid() {
+  const cssW = Math.max(320, window.innerWidth || 1280);
+  const cssH = Math.max(240, window.innerHeight || 720);
+
+  /* ограничиваем число физических пикселей: на 4K x DPR2 шейдер всё равно
+     справится, но зачем греть GPU впустую на 33 Мпикс */
+  const dprCap = Math.sqrt(9.4e6 / (cssW * cssH));
+  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, dprCap));
+  const W = Math.round(cssW * dpr);
+  const H = Math.round(cssH * dpr);
+
+  /* каждая ячейка — один ASCII-глиф; диаметр глаза = eyeCellsAcross ячеек */
+  const eyePx = H / PLANE_H;
+  let cols = Math.round((W / eyePx) * CFG.eyeCellsAcross);
+  cols = Math.round(clamp(cols, 48, CFG.maxCols));
+  const cellW = W / cols;
+  let rows = Math.round(H / (cellW * CFG.charRatio));
+  rows = Math.round(clamp(rows, 20, CFG.maxRows));
+  const cellH = H / rows;
+  const n = cols * rows;
+  const aspect = W / H;
+
+  G.W = W; G.H = H; G.dpr = dpr;
+  G.cols = cols; G.rows = rows; G.n = n;
+  G.cellW = cellW; G.cellH = cellH; G.aspect = aspect;
+  G.data = new Uint8Array(n * 4);
+
+  const F32 = () => new Float32Array(n);
+  G.PX = F32(); G.PY = F32(); G.PXR = F32(); G.PYR = F32();
+  G.DX = F32(); G.DY = F32(); G.DZ = F32();
+  G.AP_UP = F32(); G.AP_LO = F32(); G.AP_CORNER = F32();
+  G.DECO_MASK = F32(); G.DECO_LUM = F32();
+  G.DECO_R = F32(); G.DECO_G = F32(); G.DECO_B = F32();
+  G.BG_LUM = F32(); G.DITHER = F32(); G.VIGNETTE = F32();
+  G.DECO_GI = new Int16Array(n).fill(-1);
+
+  const ang = TILT_DEG * Math.PI / 180;
+  const ca = TILT_CA, sa = TILT_SA;   /* единый наклон для века и ресниц */
+  const pxCol = new Float32Array(cols);
+  const pyRow = new Float32Array(rows);
+  for (let c = 0; c < cols; c++) {
+    pxCol[c] = ((c + 0.5) / cols - 0.5) * 2 * PLANE_H * aspect;
+  }
+  for (let r = 0; r < rows; r++) {
+    pyRow[r] = ((r + 0.5) / rows - 0.5) * 2 * PLANE_H;
+  }
+
+  let c0 = cols, c1 = 0, r0 = rows, r1 = 0;
+  for (let r = 0; r < rows; r++) {
+    const py = pyRow[r];
+    const base = r * cols;
+    for (let c = 0; c < cols; c++) {
+      const i = base + c;
+      const px = pxCol[c];
+      G.PX[i] = px;
+      G.PY[i] = py;
+
+      /* наклонный разрез глаза (~13 град, внешний уголок вверх) */
+      const pxr = ca * px - sa * py;
+      const pyr = sa * px + ca * py;
+      G.PXR[i] = pxr;
+      G.PYR[i] = pyr;
+
+      const uu = pxr / 1.16;
+      let s = 1 - uu * uu;
+      if (s < 0) s = 0;
+      G.AP_UP[i] = 0.52 * Math.pow(s, 0.95) * (1 + 0.08 * uu);
+      G.AP_LO[i] = 0.44 * Math.pow(s, 1.05);
+      G.AP_CORNER[i] = clamp(s * 1.7, 0, 1);
+
+      /* направления лучей из камеры */
+      const dx = px, dy = py, dz = -CAM_DIST;
+      const inv = 1 / Math.hypot(dx, dy, dz);
+      G.DX[i] = dx * inv; G.DY[i] = dy * inv; G.DZ[i] = dz * inv;
+
+      /* зона, свободная от декора: глаз остаётся центром композиции */
+      const socket = Math.hypot(pxr / 1.68, pyr / 1.02);
+      G.DECO_MASK[i] = smoothstep(0.95, 1.52, socket);
+
+      /* лёгкое ледяное гало вокруг глазницы -> фоновая яркость */
+      const hd = Math.hypot(pxr / 1.16, pyr / 0.62);
+      const halo = Math.exp(-Math.pow((hd - 1.05) / 0.30, 2)) * 0.10
+                 + Math.exp(-Math.pow(hd / 1.30, 2)) * 0.020;
+      G.BG_LUM[i] = 0.006 + halo * 0.55;
+
+      G.DITHER[i] = BAYER8[r & 7][c & 7] / 64 - 0.5;
+      const rb = Math.hypot(px, py);
+      const rv = clamp(rb / 1.55, 0, 1);
+      G.VIGNETTE[i] = 1 - 0.30 * rv * rv;
+
+      if (Math.abs(px) <= 1.24) { if (c < c0) c0 = c; if (c > c1) c1 = c; }
+      if (Math.abs(py) <= 1.24) { if (r < r0) r0 = r; if (r > r1) r1 = r; }
+    }
+  }
+  G.c0 = c0; G.c1 = c1 + 1;
+  G.r0 = r0; G.r1 = r1 + 1;
+
+  const cellX = (2 * PLANE_H * aspect) / cols;
+  G.lashStep = cellX * 2.1;
+  G.lashStepLo = cellX * 3.1;
+
+  canvas.width = W;
+  canvas.height = H;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Кибер-окружение: координатная сетка (ASCII) + дрейф символов        */
+/* ------------------------------------------------------------------ */
+
+function buildDeco() {
+  const { cols, rows, DECO_MASK, DECO_GI, DECO_LUM } = G;
+  const { DECO_R, DECO_G, DECO_B } = G;
+  DECO_GI.fill(-1);
+  DECO_LUM.fill(0);
+  DECO_R.fill(0); DECO_G.fill(0); DECO_B.fill(0);
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const m = DECO_MASK[i];
+      if (m <= 0.06) continue;
+
+      const vm = (c % 8 === 0);
+      const hm = (r % 6 === 0);
+      const dotted = ((r + c) % 2 === 0);
+      const node = (c % 24 === 0) && (r % 12 === 0);
+      const keep = node || (vm && hm) || ((vm !== hm) && dotted);
+      if (!keep) continue;
+
+      let gi;
+      if (node || (vm && hm)) gi = atlas.plus;
+      else if (vm) gi = atlas.pipe;
+      else gi = atlas.minus;
+
+      const gl = (node ? 0.95 : (vm && hm ? 0.70 : 0.45)) * m;
+      DECO_GI[i] = gi;
+      DECO_LUM[i] = 0.055 * gl;
+      DECO_R[i] = C_GRID[0] * gl * 0.85;
+      DECO_G[i] = C_GRID[1] * gl * 0.85;
+      DECO_B[i] = C_GRID[2] * gl * 0.85;
+    }
+  }
+}
+
+/* микросимволы кода, дрейфующие по краям кадра */
+const particles = {
+  count: 58,
+  col: null, row: null, vcol: null, vrow: null,
+  gi: null, lum: null, r: null, g: null, b: null,
+  oGi: null, oLum: null, oR: null, oG: null, oB: null,
+  touched: []
+};
+
+function initParticles() {
+  const { cols, rows, n } = G;
+  const count = particles.count;
+  const prng = makeRng(7);
+  const gauss = makeGauss(prng);
+
+  particles.col = new Float32Array(count);
+  particles.row = new Float32Array(count);
+  particles.vcol = new Float32Array(count);
+  particles.vrow = new Float32Array(count);
+  particles.gi = new Int16Array(count);
+  particles.lum = new Float32Array(count);
+  particles.r = new Float32Array(count);
+  particles.g = new Float32Array(count);
+  particles.b = new Float32Array(count);
+
+  const codeChars = ":;~-=+*.'`|/";
+  for (let i = 0; i < count; i++) {
+    particles.col[i] = -2 + prng() * (cols + 4);
+    particles.row[i] = prng() * rows;
+    particles.vcol[i] = gauss() * 1.5;
+    particles.vrow[i] = 1.0 + prng() * 4.5;
+    const ch = codeChars[Math.floor(prng() * codeChars.length) % codeChars.length];
+    particles.gi[i] = atlas.index.has(ch) ? atlas.index.get(ch) : 0;
+    particles.lum[i] = 0.10 + prng() * 0.18;
+    const t = 0.35 + prng() * 0.65;
+    particles.r[i] = C_CODE[0] * t;
+    particles.g[i] = C_CODE[1] * t;
+    particles.b[i] = C_CODE[2] * t;
+  }
+
+  particles.oGi = new Int16Array(n).fill(-1);
+  particles.oLum = new Float32Array(n);
+  particles.oR = new Float32Array(n);
+  particles.oG = new Float32Array(n);
+  particles.oB = new Float32Array(n);
+  particles.touched.length = 0;
+}
+
+function updateParticles(dt, t) {
+  const p = particles;
+  const rowsF = G.rows;
+  for (let k = 0; k < p.count; k++) {
+    let rr = p.row[k] + p.vrow[k] * dt;
+    let cc = p.col[k] + (p.vcol[k] + Math.sin(t * 0.7 + p.row[k] * 0.35) * 0.9) * dt;
+    rr = ((rr % rowsF) + rowsF) % rowsF;
+    if (cc < -2) cc = G.cols + 2;
+    else if (cc > G.cols + 2) cc = -2;
+    p.row[k] = rr;
+    p.col[k] = cc;
+  }
+
+  /* прошлые оверрайды снимаем */
+  for (let q = 0; q < p.touched.length; q++) p.oGi[p.touched[q]] = -1;
+  p.touched.length = 0;
+
+  for (let k = 0; k < p.count; k++) {
+    const c = Math.floor(p.col[k]);
+    const r = Math.floor(p.row[k]);
+    if (c < 0 || c >= G.cols || r < 0 || r >= G.rows) continue;
+    const i = r * G.cols + c;
+    const m = G.DECO_MASK[i];
+    if (m <= 0.08) continue;
+    p.oGi[i] = p.gi[k];
+    p.oLum[i] = p.lum[k] * m;
+    p.oR[i] = p.r[k] * m;
+    p.oG[i] = p.g[k] * m;
+    p.oB[i] = p.b[k] * m;
+    p.touched.push(i);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Зерно, скан-полосы                                                */
+/* ------------------------------------------------------------------ */
+
+function buildNoise() {
+  const rng = makeRng(2024);
+  const gauss = makeGauss(rng);
+  G.GRAIN = [];
+  G.SCAN = [];
+  for (let f = 0; f < 8; f++) {
+    const a = new Float32Array(G.n);
+    for (let i = 0; i < G.n; i++) a[i] = gauss() * 0.012;
+    G.GRAIN.push(a);
+  }
+  for (let f = 0; f < 6; f++) {
+    const a = new Float32Array(G.rows);
+    for (let r = 0; r < G.rows; r++) a[r] = 1 - 0.05 * rng();
+    G.SCAN.push(a);
+  }
+}
+
+function rebuildAll() {
+  buildGrid();
+  buildAtlas(G.cellW, G.cellH);
+  buildDeco();
+  buildNoise();
+  initParticles();
+  if (renderer) renderer.resize();
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Анимационное состояние (пружина взгляда, моргание, зрачок, глитч)   */
+/* ------------------------------------------------------------------ */
+
+const rnd = makeRng((Math.random() * 0xffffffff) >>> 0);
+
+const state = {
+  t: 0,
+  yaw: 0, pitch: 0, yawV: 0, pitchV: 0,
+  yawOff: 0, pitchOff: 0,
+  blink: 0, blinkT0: -10, blinkDur: 0.30, blinks: 0,
+  nextBlink: 3.0,
+  pupil: 0.125,
+  startle: 0, glitch: 0, glitchSeed: 12345, lastGlitch: -10, lastStartle: -10,
+  grainI: 0, grainT: 0, scanI: 0, scanY: -8,
+  sacT: 0, sacX: 0, sacY: 0,
+  mousePrevX: null, mousePrevY: null,
+  mouseX: window.innerWidth * 0.5, mouseY: window.innerHeight * 0.5,
+  mouseSeen: -1e9,
+  trackX: window.innerWidth * 0.5, trackY: window.innerHeight * 0.5,
+  fps: 60,
+  debugLock: false, debugYaw: 0, debugPitch: 0, debugBlink: 0,
+  debugPupil: null, debugGlitch: null, stats: false
+};
+
+function queueBlink() {
+  const s = state;
+  if (s.t - s.blinkT0 < s.blinkDur * 0.8) return;
+  s.blinkT0 = s.t;
+  s.blinkDur = 0.26 + rnd() * 0.08;
+  s.blinks++;
+  if (rnd() < 0.18) s.nextBlink = s.t + s.blinkDur + 0.10 + rnd() * 0.12;
+  else s.nextBlink = s.t + 3.0 + rnd() * 2.0;
+}
+
+/* Предохранитель: полноэкранная синяя вспышка/глитч символов отключена
+   на уровне самой функции. Даже если обработчик мыши когда-нибудь вернут
+   или triggerGlitch() вызовут вручную из консоли — кадр останется чистым.
+   Отладочный замороженный глитч (?glitch=0.5) пишет state.glitch напрямую
+   и продолжает работать для проверки шейдера. */
+const CLICK_GLITCH_ENABLED = false;
+
+function triggerGlitch(amount) {
+  if (!CLICK_GLITCH_ENABLED) return;
+  const s = state;
+  s.glitch = Math.min(1, Math.max(s.glitch, amount));
+  s.lastGlitch = s.t;
+  s.glitchSeed = (Math.imul(s.glitchSeed, 1103515245) + 12345) & 0x7FFFFFFF;
+}
+
+function updateState(dt) {
+  const s = state;
+  s.t += dt;
+
+  /* отладочный «стоп-кадр» (?yaw=&pitch=&blink=) — для проверки графики */
+  if (s.debugLock) {
+    s.yaw = s.debugYaw;
+    s.pitch = s.debugPitch;
+    s.yawV = 0; s.pitchV = 0;
+    s.blink = s.debugBlink;
+    if (s.debugPupil !== null) s.pupil = s.debugPupil;
+    s.glitch = s.debugGlitch === null ? 0 : s.debugGlitch;
+    s.startle = 0;
+    s.grainT -= dt;
+    if (s.grainT <= 0) {
+      s.grainT = 0.07;
+      s.grainI = (s.grainI + 1) % G.GRAIN.length;
+      s.scanI = (s.scanI + 1) % G.SCAN.length;
+    }
+    s.scanY = (s.t * 11.0) % (G.rows + 14.0) - 7.0;
+    updateParticles(dt, s.t);
+    return;
+  }
+
+  /* ---------------- взгляд: курсор мыши по всему экрану ---------------- */
+  const cssW = Math.max(320, window.innerWidth);
+  const cssH = Math.max(240, window.innerHeight);
+  const cx = cssW * 0.5, cy = cssH * 0.5;
+  let mx = s.mouseX, my = s.mouseY;
+
+  const idle = (performance.now() - s.mouseSeen) > 4200;
+  if (idle) {
+    /* в режиме обоев ввод может не доходить до окна — глаз живёт сам */
+    const t = s.t;
+    mx = cx + (Math.sin(t * 0.31) * 0.34 + Math.sin(t * 0.73 + 1.7) * 0.14) * cssW;
+    my = cy + (Math.sin(t * 0.27 + 0.6) * 0.24 + Math.sin(t * 0.61 + 3.1) * 0.12) * cssH;
+  }
+  s.trackX = mx;
+  s.trackY = my;
+
+  const focal = Math.max(320, 0.80 * cssH);
+  let tyaw = Math.atan2(mx - cx, focal);
+  let tpitch = Math.atan2(my - cy, focal);
+  tyaw = clamp(tyaw, -0.62, 0.62) + s.yawOff;
+  tpitch = clamp(tpitch, -0.40, 0.40) + s.pitchOff;
+
+  let speed = 0;
+  if (s.mousePrevX !== null && dt > 1e-4) {
+    speed = Math.hypot(mx - s.mousePrevX, my - s.mousePrevY) / dt;
+  }
+  s.mousePrevX = mx;
+  s.mousePrevY = my;
+
+  /* микросаккады, пока мышь почти неподвижна (глаз «живой») */
+  s.sacT -= dt;
+  if (s.sacT <= 0) {
+    s.sacT = 0.35 + rnd() * 1.05;
+    const amp = speed < 260 ? 0.010 : 0.004;
+    s.sacX = (rnd() * 2 - 1) * amp;
+    s.sacY = (rnd() * 2 - 1) * amp;
+  }
+  tyaw += s.sacX;
+  tpitch += s.sacY;
+
+  /* критически задемпфированная пружина -> плавный, но живой поворот */
+  const omega = 11.0;
+  s.yawV += ((tyaw - s.yaw) * omega * omega - 2 * omega * s.yawV) * dt;
+  s.pitchV += ((tpitch - s.pitch) * omega * omega - 2 * omega * s.pitchV) * dt;
+  s.yaw += s.yawV * dt;
+  s.pitch += s.pitchV * dt;
+
+  /* -------- резкое движение мыши -> только «испуг» зрачка --------
+     Полноэкранный глитч по скорости зрачка отключён полностью: быстрый
+     перевод взгляда (мышью или автономной саккадой в режиме ожидания)
+     больше не даёт зелёной засветки — палитра остаётся голубой/циановой. */
+  if (speed > 2200 && s.t - s.lastStartle > 0.22) {
+    s.startle = Math.min(1, s.startle + 0.8);
+    s.lastStartle = s.t;
+  }
+  s.startle *= Math.exp(-dt / 0.22);
+
+  /* ---------------- моргание ---------------- */
+  if (s.t >= s.nextBlink) queueBlink();
+  const p = (s.t - s.blinkT0) / s.blinkDur;
+  if (p <= 0 || p >= 1) s.blink = 0;
+  else if (p < 0.34) s.blink = easeInOut(p / 0.34);
+  else s.blink = 1 - easeInOut((p - 0.34) / 0.66);
+  s.blink = clamp(s.blink, 0, 1);
+
+  /* ---------------- зрачок: дыхание + реакция ---------------- */
+  let target = 0.125
+    + 0.018 * Math.sin(s.t * 0.73)
+    + 0.010 * Math.sin(s.t * 1.91 + 1.3)
+    - 0.048 * s.blink
+    - 0.045 * s.startle
+    + 0.010 * s.glitch;
+  target = clamp(target, 0.072, 0.178);
+  s.pupil += (target - s.pupil) * (1 - Math.exp(-dt / 0.17));
+
+  /* ---------------- глитч, шум, атмосфера ---------------- */
+  s.glitch *= Math.exp(-dt / 0.17);
+  s.grainT -= dt;
+  if (s.grainT <= 0) {
+    s.grainT = 0.07;
+    s.grainI = (s.grainI + 1) % G.GRAIN.length;
+    s.scanI = (s.scanI + 1) % G.SCAN.length;
+  }
+  s.scanY = (s.t * 11.0) % (G.rows + 14.0) - 7.0;
+
+  updateParticles(dt, s.t);
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Рендер кадра: 3D-нормали -> затенение -> выбор ASCII -> RGBA       */
+/* ------------------------------------------------------------------ */
+
+function shadeFrame() {
+  const s = state;
+  const cols = G.cols, rows = G.rows;
+  const data = G.data;
+  const PX = G.PX, PY = G.PY, PXR = G.PXR, PYR = G.PYR;
+  const AP_UP = G.AP_UP, AP_LO = G.AP_LO, AP_CORNER = G.AP_CORNER;
+  const DECO_MASK = G.DECO_MASK, DECO_GI = G.DECO_GI;
+  const DECO_R = G.DECO_R, DECO_G = G.DECO_G, DECO_B = G.DECO_B;
+  const BG_LUM = G.BG_LUM, DITHER = G.DITHER, VIGNETTE = G.VIGNETTE;
+  const grainFrame = G.GRAIN[s.grainI];
+  const scanFrame = G.SCAN[s.scanI];
+  const bounds = atlas.bounds;
+  const nr = bounds.length;
+  const pbuf = particles;
+
+  /* --- поворот: Ry(yaw) * Rx(-pitch) --- */
+  const cyaw = Math.cos(s.yaw), syaw = Math.sin(s.yaw);
+  const cpit = Math.cos(s.pitch), spit = Math.sin(s.pitch);
+  const R0 = cyaw, R1 = -syaw * spit, R2 = syaw * cpit;
+  const R3 = 0.0, R4 = cpit, R5 = spit;
+  const R6 = -syaw, R7 = -cyaw * spit, R8 = cyaw * cpit;
+
+  /* камера в системе глаза */
+  const o0 = CAM_DIST * R6, o1 = CAM_DIST * R7, o2 = CAM_DIST * R8;
+  const oo = o0 * o0 + o1 * o1 + o2 * o2 - EYE_R * EYE_R;
+
+  /* веки и зрачок текущего кадра */
+  const kOpen = 1 - s.blink;
+  const kUp = Math.pow(kOpen, 0.85);
+  const kLo = Math.pow(kOpen, 1.15);
+  const cy0 = 0.02 + 0.10 * (s.pitch / 0.40);
+  const pa = s.pupil;
+  const glitchAmt = s.glitch;
+
+  const c0 = G.c0, c1 = G.c1, r0 = G.r0, r1 = G.r1;
+  const gStep = 0.7 + 1.2 * glitchAmt;
+
+  for (let r = 0; r < rows; r++) {
+    const base = r * cols;
+    const scanK = scanFrame[r];
+    const sdy = (r - s.scanY) / 2.4;
+    const band = 0.045 * Math.exp(-sdy * sdy);
+    const inRow = (r >= r0 && r < r1);
+
+    for (let c = 0; c < cols; c++) {
+      const i = base + c;
+      let lum = 0, cr = 0, cg = 0, cb = 0;
+      let gi = -1;
+      let hit = false;
+      const grainVal = grainFrame[i];
+
+      if (inRow && c >= c0 && c < c1) {
+        const px = PX[i], py = PY[i], pxr = PXR[i], pyr = PYR[i];
+        const dx = G.DX[i], dy = G.DY[i], dz = G.DZ[i];
+
+        /* --- луч-кастинг сферы, ближайшее пересечение --- */
+        const dlx = dx * R0 + dy * R3 + dz * R6;
+        const dly = dx * R1 + dy * R4 + dz * R7;
+        const dlz = dx * R2 + dy * R5 + dz * R8;
+        const b = dlx * o0 + dly * o1 + dlz * o2;
+        const disc = b * b - oo;
+
+        if (disc > 0) {
+          hit = true;
+          const th = -b - Math.sqrt(disc);
+          const nlx = o0 + th * dlx;
+          const nly = o1 + th * dly;
+          const nlz = o2 + th * dlz;
+
+          /* нормаль в мировых координатах */
+          const nx = R0 * nlx + R1 * nly + R2 * nlz;
+          const ny = R3 * nlx + R4 * nly + R5 * nlz;
+          const nz = R6 * nlx + R7 * nly + R8 * nlz;
+
+          const diff = clamp(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2], 0, 1);
+          const ndh = clamp(nx * HALF[0] + ny * HALF[1] + nz * HALF[2], 0, 1);
+          const ndh2 = ndh * ndh, ndh4 = ndh2 * ndh2;
+          const spec = Math.pow(ndh, 90);
+          const sheen = ndh4 * ndh4 * ndh4 * ndh4;      /* ndh^16 */
+          const ndotv = clamp(nz, 0, 1);
+          const fres = Math.pow(1 - ndotv, 3);
+
+          const ang = Math.acos(clamp(nlz, -1, 1));
+          const rIris = ang / IRIS_ANGLE;
+          const phi = Math.atan2(nly, nlx);
+
+          /* прожилки в системе глаза (вращаются вместе с яблоком) */
+          const wob = Math.sin(nly * 17.0);
+          const veinRaw = Math.sin(nlx * 24.0 + 2.4 * wob) * Math.sin(nly * 27.0 + 1.9 * wob);
+          const vein = smoothstep(0.80, 0.995, veinRaw);
+
+          /* --- радужка: волокна, крипты, колларетта, лимб --- */
+          const wob2 = Math.sin(phi * 9.0);
+          const fib = 0.5 + 0.5 * Math.sin(phi * 41.0 + 2.4 * wob2 + 2.2 * rIris);
+          const fib2 = 0.5 + 0.5 * Math.sin(phi * 19.0 + 4.2 * rIris + 2.4 * Math.sin(phi * 3.7));
+          const crypt = 0.5 + 0.5 * Math.sin(rIris * 13.0 + 2.2 * wob2 + 1.1);
+          const tex = 0.45 * fib + 0.25 * fib2 + 0.30 * crypt;
+          const cd1 = (rIris - 0.46) / 0.11;
+          const collar = Math.exp(-cd1 * cd1);
+          const in1 = (rIris - 0.14) / 0.10;
+          const inner = Math.exp(-in1 * in1) * 0.7;
+          const limbus = smoothstep(0.74, 1.02, rIris);
+          const irisVein = vein * smoothstep(0.12, 0.85, rIris);
+          const iceFib = clamp(0.55 * fib + 0.45 * fib2, 0, 1);
+
+          const irisLum = clamp(0.20 + 0.42 * tex + 0.32 * collar + 0.22 * inner
+            + 0.28 * diff - 0.50 * limbus - 0.28 * irisVein, 0, 1);
+          const mixc = clamp(0.08 + 0.58 * tex + 0.45 * collar + 0.26 * inner, 0, 1);
+          let ir = C_IRIS_DEEP[0] + (C_IRIS_MID[0] - C_IRIS_DEEP[0]) * mixc;
+          let ig = C_IRIS_DEEP[1] + (C_IRIS_MID[1] - C_IRIS_DEEP[1]) * mixc;
+          let ib = C_IRIS_DEEP[2] + (C_IRIS_MID[2] - C_IRIS_DEEP[2]) * mixc;
+
+          /* светло-голубые волокна поверх насыщенного синего */
+          const iceMix = clamp(iceFib * 0.26 * (1 - limbus), 0, 1);
+          ir += (C_IRIS_ICE[0] - ir) * iceMix;
+          ig += (C_IRIS_ICE[1] - ig) * iceMix;
+          ib += (C_IRIS_ICE[2] - ib) * iceMix;
+
+          /* циановое свечение колларетты и зоны у зрачка */
+          const hotMix = clamp(collar * 0.55 + inner * 0.45, 0, 1);
+          ir += (C_IRIS_HOT[0] - ir) * hotMix;
+          ig += (C_IRIS_HOT[1] - ig) * hotMix;
+          ib += (C_IRIS_HOT[2] - ib) * hotMix;
+
+          /* глубокий тёмно-синий ободок (лимб) + прожилки */
+          const dark = clamp(0.62 * limbus + 0.28 * irisVein, 0, 0.95);
+          const dk = 1 - dark;
+          ir *= dk; ig *= dk; ib *= dk;
+          const deepMix = clamp(0.66 * limbus, 0, 1);
+          ir += (C_IRIS_DEEP[0] - ir) * deepMix;
+          ig += (C_IRIS_DEEP[1] - ig) * deepMix;
+          ib += (C_IRIS_DEEP[2] - ib) * deepMix;
+
+          /* --- зрачок --- */
+          const pup = smoothstep(-0.010, 0.010, pa - ang);
+          const prd = (ang - pa) / 0.014;
+          const pupRing = Math.exp(-prd * prd) * 0.55;
+          const pupLum = 0.006 + 0.045 * pupRing;
+          const pupK = 0.7 + 0.5 * diff;
+
+          /* --- белок --- */
+          const sclVein = vein * smoothstep(0.90, 1.50, rIris) * 0.55;
+          const corner = clamp(Math.abs(px) / 1.10, 0, 1);
+          const corner2 = corner * corner;
+          const sd = clamp(0.45 + 0.55 * diff, 0, 1);
+          let sr = C_SCLERA_SHADE[0] + (C_SCLERA_LIGHT[0] - C_SCLERA_SHADE[0]) * sd;
+          let sg = C_SCLERA_SHADE[1] + (C_SCLERA_LIGHT[1] - C_SCLERA_SHADE[1]) * sd;
+          let sb = C_SCLERA_SHADE[2] + (C_SCLERA_LIGHT[2] - C_SCLERA_SHADE[2]) * sd;
+          sr += (C_VEIN[0] - sr) * sclVein;
+          sg += (C_VEIN[1] - sg) * sclVein;
+          sb += (C_VEIN[2] - sb) * sclVein;
+          const cdark = 1 - 0.22 * corner2;
+          sr *= cdark; sg *= cdark; sb *= cdark;
+          const sclLum = clamp(0.52 + 0.50 * diff + 0.10 * fres + 1.05 * spec
+            + 0.18 * sheen - 0.16 * sclVein - 0.22 * corner2, 0, 1);
+
+          /* --- сборка глаза: белок -> радужка -> зрачок -> блик --- */
+          const irisT = smoothstep(-0.018, 0.018, IRIS_ANGLE - ang);
+          lum = sclLum + (irisLum - sclLum) * irisT;
+          cr = sr + (ir - sr) * irisT;
+          cg = sg + (ig - sg) * irisT;
+          cb = sb + (ib - sb) * irisT;
+
+          lum += (pupLum - lum) * pup;
+          cr += (C_PUPIL[0] * pupK - cr) * pup;
+          cg += (C_PUPIL[1] * pupK - cg) * pup;
+          cb += (C_PUPIL[2] * pupK - cb) * pup;
+
+          const ring = 0.45 * pupRing * (1 - pup);
+          lum += 0.55 * pupRing * (1 - pup) + 1.15 * spec + 0.10 * sheen;
+          cr += (C_RIM[0] - cr) * ring;
+          cg += (C_RIM[1] - cg) * ring;
+          cb += (C_RIM[2] - cb) * ring;
+
+          /* блик роговицы: на радужке слабее, чтобы не «выбеливать» циан */
+          const specMix = clamp(spec * 2.6, 0, 1) * (1 - 0.45 * irisT);
+          cr += (C_SPEC[0] - cr) * specMix;
+          cg += (C_SPEC[1] - cg) * specMix;
+          cb += (C_SPEC[2] - cb) * specMix;
+
+          /* мягкое голубое свечение по краю радужки */
+          const egd = (rIris - 1.04) / 0.09;
+          const edgeGlow = Math.exp(-egd * egd) * 0.45;
+          lum += 0.18 * edgeGlow;
+          cr += (C_RIM[0] - cr) * 0.16 * edgeGlow;
+          cg += (C_RIM[1] - cg) * 0.16 * edgeGlow;
+          cb += (C_RIM[2] - cb) * 0.16 * edgeGlow;
+
+          /* цифровые глитч-помехи по краю радужки / лимбу */
+          const eed = (rIris - 0.99) / 0.055;
+          const edge = Math.exp(-eed * eed);
+          if (grainVal > 0.0118 && edge > 0.40) {
+            lum = 0.55;
+            cr = C_GLITCH[0]; cg = C_GLITCH[1]; cb = C_GLITCH[2];
+          }
+
+          /* -------- веки: наклонная апертура-«миндалина» -------- */
+          const upE = cy0 - AP_UP[i] * kUp;
+          const loE = cy0 + AP_LO[i] * kLo;
+          const dUp = pyr - upE;
+          const dLo = loE - pyr;
+          const inside = Math.min(dUp, dLo);
+          const tIn = smoothstep(-0.007, 0.007, inside);
+
+          /* мягкая тень от век на глазном яблоке */
+          const shUp = Math.exp(-Math.min(Math.max(dUp, 0), 1.2) / 0.055);
+          const shLo = Math.exp(-Math.min(Math.max(dLo, 0), 1.2) / 0.090);
+          const sh = 1 - 0.34 * shUp - 0.20 * shLo;
+          lum *= sh; cr *= sh; cg *= sh; cb *= sh;
+
+          /* поверхность века: почти чёрная с ледяным свечением и складками */
+          const outD = Math.max(-inside, 0);
+          const outUp = upE - pyr;
+          const outLo = pyr - loE;
+          const outDi = outD / 0.085;
+          const glowL = Math.exp(-outDi * outDi);
+          const apCorner = AP_CORNER[i];
+          const cu1 = (outUp - 0.090) / 0.018;
+          const cu2 = (outUp - 0.175) / 0.034;
+          const cl1 = (outLo - 0.075) / 0.024;
+          const creaseU = Math.exp(-cu1 * cu1) * apCorner;
+          const creaseU2 = Math.exp(-cu2 * cu2) * apCorner * 0.55;
+          const creaseL = Math.exp(-cl1 * cl1) * apCorner * 0.60;
+          const lidLum = 0.006 + 0.20 * glowL + 0.30 * creaseU
+            + 0.13 * creaseU2 + 0.15 * creaseL;
+          const glowMix = clamp(glowL * 1.1, 0, 1);
+          let lr = C_LID[0] + (C_LID_GLOW[0] - C_LID[0]) * glowMix;
+          let lg = C_LID[1] + (C_LID_GLOW[1] - C_LID[1]) * glowMix;
+          let lb = C_LID[2] + (C_LID_GLOW[2] - C_LID[2]) * glowMix;
+          const creaseMix = clamp(creaseU * 0.75 + creaseU2 * 0.35 + creaseL * 0.45, 0, 1);
+          lr += (C_LID_GLOW[0] * 1.35 - lr) * creaseMix;
+          lg += (C_LID_GLOW[1] * 1.35 - lg) * creaseMix;
+          lb += (C_LID_GLOW[2] * 1.35 - lb) * creaseMix;
+          const invT = 1 - tIn;
+          lum = lum * tIn + lidLum * invT;
+          cr = cr * tIn + lr * invT;
+          cg = cg * tIn + lg * invT;
+          cb = cb * tIn + lb * invT;
+
+          /* «подводка» по кромке века */
+          const rimq = Math.abs(inside) / 0.014;
+          const riml = Math.exp(-rimq * rimq) * apCorner * 0.9;
+          lum += 0.30 * riml;
+          const rimMix = 0.55 * riml;
+          cr += (C_RIM[0] - cr) * rimMix;
+          cg += (C_RIM[1] - cg) * rimMix;
+          cb += (C_RIM[2] - cb) * rimMix;
+
+          /* -------- ресницы (в системе координат наклонённого глаза) --------
+             Гребёнка корней и «веер» считаются по уже повёрнутым координатам
+             pxr/pyr — тем же TILT, что и разрез век. Поэтому ресницы идут
+             строго параллельно наклонному контуру века и вместе с ним
+             сжимаются/расходятся при моргании (через upE/loE). */
+          const fan = Math.tanh(pxr * 2.6);
+          const apUp = AP_UP[i], apLo = AP_LO[i];
+
+          /* верхние: гребёнка корней с индивидуальной длиной */
+          let lout = upE - pyr;
+          if (lout > 0 && lout < 0.20 && apUp > 0.09) {
+            const t0 = Math.min(1, lout / 0.115);
+            const xb = pxr - fan * 0.085 * Math.pow(t0, 1.7);
+            const stepU = G.lashStep;
+            const rootU = Math.floor((xb + 2.0) / stepU);
+            if (hash01(rootU) < 0.66) {
+              const lnU = 0.055 + 0.090 * hash01(rootU * 1.37 + 11.0);
+              const tU = lout / lnU;
+              const frU = (xb + 2.0) / stepU - rootU - 0.5;
+              if (Math.abs(frU) < 0.32 && tU > 0 && tU < 1) {
+                /* наклон пера в повёрнутой системе -> направление на экране */
+                const slopeR = fan * 0.085 * 1.7 * Math.pow(tU, 0.7) / lnU;
+                const gdx = TILT_SA - TILT_CA * slopeR;   /* «вниз» по x экрана */
+                const gdy = TILT_CA + TILT_SA * slopeR;   /* «вниз» по y экрана */
+                const slopeU = Math.abs(gdx / gdy);
+                gi = slopeU < 0.15 ? atlas.pipe
+                   : (gdx > 0 ? atlas.baslash : atlas.slash);
+                if (tU > 0.84) gi = atlas.quote;
+                lum += 0.16 + 0.20 * tU;
+                const tmU = 0.42 + 0.58 * tU;
+                cr = C_LASH[0] * tmU; cg = C_LASH[1] * tmU; cb = C_LASH[2] * tmU;
+              }
+            }
+          }
+
+          /* нижние: реже, короче, загибаются вниз */
+          lout = pyr - loE;
+          if (lout > 0 && lout < 0.12 && apLo > 0.08) {
+            const t0 = Math.min(1, lout / 0.048);
+            const xb = pxr - fan * 0.035 * Math.pow(t0, 1.5);
+            const stepL = G.lashStepLo;
+            const rootL = Math.floor((xb + 2.0) / stepL);
+            if (hash01(rootL * 2.7 + 5.0) < 0.38) {
+              const lnL = 0.030 + 0.045 * hash01(rootL * 3.1 + 7.0);
+              const tL = lout / lnL;
+              const frL = (xb + 2.0) / stepL - rootL - 0.5;
+              if (Math.abs(frL) < 0.30 && tL > 0 && tL < 1) {
+                const slopeR = fan * 0.035 * 1.5 * Math.pow(tL, 0.6) / lnL;
+                const gdx = TILT_CA * slopeR + TILT_SA;   /* «вниз» по x экрана */
+                const gdy = TILT_CA - TILT_SA * slopeR;   /* «вниз» по y экрана */
+                const slopeL = Math.abs(gdx / gdy);
+                gi = slopeL < 0.13 ? atlas.pipe
+                   : (gdx > 0 ? atlas.baslash : atlas.slash);
+                if (tL > 0.80) gi = atlas.backtick;
+                lum += 0.09 + 0.16 * tL;
+                const tmL = 0.30 + 0.55 * tL;
+                cr = C_LASH[0] * tmL; cg = C_LASH[1] * tmL; cb = C_LASH[2] * tmL;
+              }
+            }
+          }
+          }
+        }
+
+      /* -------- фон: чёрный + кибер-атмосфера -------- */
+      if (!hit) {
+        lum = BG_LUM[i] + G.DECO_LUM[i];
+        cr = DECO_R[i]; cg = DECO_G[i]; cb = DECO_B[i];
+      }
+      if (DECO_MASK[i] > 0.06) gi = DECO_GI[i];
+
+      /* дрейфующие микросимволы кода поверх декора */
+      if (pbuf.oGi[i] >= 0) {
+        gi = pbuf.oGi[i];
+        if (pbuf.oLum[i] > lum) lum = pbuf.oLum[i];
+        cr = pbuf.oR[i]; cg = pbuf.oG[i]; cb = pbuf.oB[i];
+      }
+
+      /* -------- зерно, скан-полоса, виньетка -------- */
+      lum += grainVal * gStep + band;
+      lum *= scanK * VIGNETTE[i];
+      if (lum < 0) lum = 0; else if (lum > 1) lum = 1;
+
+      /* -------- квантование яркости в ASCII-глиф -------- */
+      let level = lum + DITHER[i] * 0.85;
+      if (level < 0) level = 0; else if (level > 1) level = 1;
+      let ci = 0;
+      for (let q = 1; q < nr; q++) {
+        if (bounds[q] <= level) ci = q; else break;
+      }
+      if (gi >= 0) ci = gi;
+
+      /* цвет: 4 бита на канал + дизеринг (как tile-cache в Python) */
+      const cdith = DITHER[i] * 22.0;
+      const o4 = i * 4;
+      data[o4]     = QMAP[clampByte(cr + cdith) | 0];
+      data[o4 + 1] = QMAP[clampByte(cg + cdith) | 0];
+      data[o4 + 2] = QMAP[clampByte(cb + cdith) | 0];
+      data[o4 + 3] = ci;
+    }
+  }
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Водяной знак канала: растеризуется 2D Canvas и кладётся поверх     */
+/*  кадра (и в Canvas2D-, и в WebGL-режиме — один и тот же холст)      */
+/* ------------------------------------------------------------------ */
+
+const MARK_TEXT     = 'TG: @asciiwallpapers';
+const MARK_LABEL    = '[ ' + MARK_TEXT + ' ]';
+const MARK_FONT_PX  = 19;      // CSS px -> надпись шириной ~280 px
+const MARK_MARGIN_R = 35;      // CSS px от правого края экрана
+const MARK_MARGIN_B = 55;      // CSS px снизу: не заходим на панель задач
+const MARK_FILL     = 'rgba(110, 225, 255, 0.55)';   // ледяной циан
+const MARK_BRACKET  = 'rgba(160, 240, 255, 0.75)';   // скобки чуть ярче
+const MARK_RULE     = 'rgba(110, 225, 255, 0.22)';   // волосяная линия
+const MARK_GLOW     = 'rgba(110, 225, 255, 0.90)';   // неоновое свечение
+
+const markLayer = { canvas: null, dpr: 0, version: 0 };
+const markRect = { cv: null, x: 0, y: 0 };
+
+/* Рисуем надпись один раз в отдельный 2D-холст (тот же моноширинный
+   ледяной стиль, что у атласа глифов), дальше только композитим. */
+function buildChannelMark(dpr) {
+  let cv = markLayer.canvas;
+  if (!cv) { cv = document.createElement('canvas'); markLayer.canvas = cv; }
+  const mctx = cv.getContext('2d');
+
+  const fontPx = Math.max(12, Math.round(MARK_FONT_PX * dpr));
+  const font = '500 ' + fontPx + 'px ' + FONT_STACK;
+
+  mctx.font = font;
+  const labelW = mctx.measureText(MARK_LABEL).width;
+  const bracketW = mctx.measureText('[').width;
+  const padX = Math.round(18 * dpr);
+  const padY = Math.round(13 * dpr);
+  const w = Math.ceil(labelW + padX * 2);
+  const h = Math.ceil(fontPx * 1.55 + padY * 2);
+
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.clearRect(0, 0, w, h);
+  mctx.font = font;
+  mctx.textAlign = 'center';
+  mctx.textBaseline = 'middle';
+
+  const cxp = w * 0.5;
+  const cyp = h * 0.5 - Math.round(2 * dpr);
+
+  /* неоновая надпись: два прохода дают плотное, но мягкое свечение */
+  mctx.shadowColor = MARK_GLOW;
+  mctx.shadowBlur = 8 * dpr;
+  mctx.fillStyle = MARK_FILL;
+  mctx.fillText(MARK_LABEL, cxp, cyp);
+  mctx.shadowBlur = 4 * dpr;
+  mctx.fillText(MARK_LABEL, cxp, cyp);
+  mctx.shadowBlur = 0;
+
+  /* скобки кибер-рамки чуть ярче самой надписи */
+  mctx.fillStyle = MARK_BRACKET;
+  mctx.fillText('[', cxp - labelW * 0.5 + bracketW * 0.5, cyp);
+  mctx.fillText(']', cxp + labelW * 0.5 - bracketW * 0.5, cyp);
+
+  /* волосяная линия-подчёркивание с растворяющимися концами */
+  const ruleY = cyp + Math.round(fontPx * 0.80);
+  const ruleH = Math.max(1, Math.round(dpr));
+  const grad = mctx.createLinearGradient(padX, 0, w - padX, 0);
+  grad.addColorStop(0.00, 'rgba(110, 225, 255, 0.02)');
+  grad.addColorStop(0.16, MARK_RULE);
+  grad.addColorStop(0.84, MARK_RULE);
+  grad.addColorStop(1.00, 'rgba(110, 225, 255, 0.02)');
+  mctx.fillStyle = grad;
+  mctx.fillRect(padX, ruleY, w - padX * 2, ruleH);
+
+  markLayer.dpr = dpr;
+  markLayer.version++;
+  return cv;
+}
+
+/* Холст знака нужного масштаба + его место в кадре (целые device px, 1:1
+   к текстуре -> надпись остаётся чёткой на любом DPI). */
+function channelMarkRect(W, H) {
+  const dpr = G.dpr || 1;
+  const cv = (markLayer.canvas && markLayer.dpr === dpr)
+    ? markLayer.canvas
+    : buildChannelMark(dpr);
+  markRect.cv = cv;
+  markRect.x = Math.round(W - MARK_MARGIN_R * dpr - cv.width);
+  markRect.y = Math.round(H - MARK_MARGIN_B * dpr - cv.height);
+  return markRect;
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  WebGL-композитор: альфа-маска глифа x цвет ячейки + кибер-фон      */
+/* ------------------------------------------------------------------ */
+
+const VERT_SRC = [
+  'attribute vec2 aPos;',
+  'varying vec2 vUV;',
+  'void main() {',
+  '  vUV = aPos * 0.5 + 0.5;',
+  '  gl_Position = vec4(aPos, 0.0, 1.0);',
+  '}'
+].join('\n');
+
+const FRAG_SRC = [
+'precision highp float;',
+'varying vec2 vUV;',
+'uniform vec2  uRes;',
+'uniform vec2  uGrid;',
+'uniform sampler2D uEye;',
+'uniform sampler2D uGlyph;',
+'uniform vec2  uAtlas;',
+'uniform float uTime;',
+'uniform float uGlitch;',
+'uniform float uSeed;',
+'uniform float uScanY;',
+'uniform sampler2D uMark;',
+'uniform vec2  uMarkPos;',
+'uniform vec2  uMarkScale;',
+'',
+'float hash11(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }',
+'float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+'',
+'vec4 eyeAt(vec2 cell) {',
+'  vec2 halfCell = 0.5 / uGrid;',
+'  vec2 uv = clamp((cell + 0.5) / uGrid, halfCell, 1.0 - halfCell);',
+'  return texture2D(uEye, uv);',
+'}',
+'',
+'float glyphMask(float gi, vec2 local) {',
+'  float ax = mod(gi, uAtlas.x);',
+'  float ay = floor(gi / uAtlas.x);',
+'  vec2 l = clamp(local, vec2(0.0), vec2(0.9995));',
+'  return texture2D(uGlyph, (vec2(ax, ay) + l) / uAtlas).a;',
+'}',
+'',
+'void main() {',
+'  vec2 gpos = vec2(vUV.x, 1.0 - vUV.y) * uGrid;',
+'  vec2 cell = floor(gpos);',
+'  vec2 local = fract(gpos);',
+'  float g = clamp(uGlitch, 0.0, 1.0);',
+'',
+'  /* --- глитч: горизонтальные сдвиги строк --- */',
+'  if (g > 0.02) {',
+'    float h1 = hash11(cell.y * 1.7 + uSeed * 0.0013);',
+'    float h2 = hash11(cell.y * 3.9 + uSeed * 0.0071 + 5.0);',
+'    float sh = (h1 - 0.5) * 20.0 * g * step(1.0 - 0.12 - 0.78 * g, h2);',
+'    cell.x = mod(cell.x + sh, uGrid.x);',
+'  }',
+'  vec4 eye = eyeAt(cell);',
+'  float gi = floor(eye.a * 255.0 + 0.5);',
+'  vec3 col = eye.rgb;',
+'  float mask = (gi < 0.5) ? 0.0 : glyphMask(gi, local);',
+'',
+'  /* --- блочный глитч: циановые шумовые блоки --- */',
+'  if (g > 0.03) {',
+'    vec2 blk = floor(cell / vec2(7.0, 2.0));',
+'    float bh = hash21(blk * 1.37 + uSeed * 0.0007);',
+'    if (bh < g * 0.20) {',
+'      float pick = hash21(blk + vec2(3.1, 7.7));',
+'      float ni = 12.0 + mod(floor(pick * 5.0), 5.0);',
+'      mask = glyphMask(ni, local);',
+'      col = mix(col, vec3(0.05, 0.66, 1.0), 0.82);',
+'    }',
+'  }',
+'',
+'  /* --- хроматический сдвиг каналов --- */',
+'  vec3 ascii;',
+'  if (g > 0.02) {',
+'    float off = 0.075 * g;',
+'    float mR = glyphMask(gi, local + vec2(off, 0.0));',
+'    float mB = glyphMask(gi, local - vec2(off, 0.0));',
+'    ascii = vec3(col.r * mR, col.g * mask, col.b * mB);',
+'  } else {',
+'    ascii = col * mask;',
+'  }',
+'',
+'  /* --- мягкое голубое свечение вокруг ярких ячеек --- */',
+'  vec3 nb = eyeAt(cell + vec2(1.5, 0.0)).rgb + eyeAt(cell - vec2(1.5, 0.0)).rgb',
+'          + eyeAt(cell + vec2(0.0, 1.5)).rgb + eyeAt(cell - vec2(0.0, 1.5)).rgb;',
+'  nb *= 0.25;',
+'  vec3 glow = nb * 0.16 * (0.18 + 0.82 * mask);',
+'',
+'  /* --- кибер-окружение: тёмный градиент + гало + пыль --- */',
+'  float aspect = uRes.x / max(uRes.y, 1.0);',
+'  vec2 p = (vUV - 0.5) * vec2(aspect, 1.0);',
+'  float rr = length(p * vec2(0.95, 1.02));',
+'  vec3 bg = mix(vec3(0.0040, 0.0080, 0.0170), vec3(0.0006, 0.0018, 0.0050),',
+'                smoothstep(0.0, 1.0, vUV.y));',
+'  bg += vec3(0.011, 0.040, 0.070) * exp(-rr * rr * 3.1);',
+'  bg += vec3(0.0030, 0.0105, 0.0195) * (0.55 + 0.45 * sin(p.x * 2.1 - uTime * 0.11))',
+'                                    * (0.55 + 0.45 * sin(p.y * 1.7 + uTime * 0.07));',
+'  bg *= 1.0 - 0.52 * smoothstep(0.28, 1.42, rr);',
+'  bg += vec3(0.0018, 0.0064, 0.0118) * smoothstep(0.55, 1.45, rr)',
+'                                    * (0.55 + 0.45 * sin(uTime * 0.29 + 1.2));',
+'  float grain = hash21(floor(gl_FragCoord.xy * 0.5) + vec2(uTime * 41.0, uTime * 27.0)) - 0.5;',
+'  bg += grain * 0.008;',
+'  float scd = (gpos.y - uScanY) / 2.6;',
+'  bg += vec3(0.008, 0.024, 0.036) * exp(-scd * scd);',
+'',
+'  /* --- сильный глитч: разгоняем только синий канал,                --- */',
+'  /* --- зелёный НЕ усиливаем, иначе палитра уходит в зелёную засветку --- */',
+'  if (g > 0.30) {',
+'    ascii.r *= 1.0 - 0.20 * g;',
+'    ascii.b *= 1.0 + 0.30 * g;',
+'  }',
+'',
+'  vec3 eyePart = (ascii + glow) * (1.0 + 0.035 * sin(uTime * 1.7));',
+'  /* защита палитры: зелёный канал никогда не выше синего -> чистый циан */',
+'  eyePart.g = min(eyePart.g, eyePart.b);',
+'  vec3 outCol = bg + eyePart;',
+'',
+'  /* --- водяной знак канала: 2D-Canvas-текстура поверх кадра --- */',
+'  vec2 mt = (vUV - uMarkPos) * uMarkScale;',
+'  if (mt.x >= 0.0 && mt.x <= 1.0 && mt.y >= 0.0 && mt.y <= 1.0) {',
+'    vec4 mk = texture2D(uMark, mt);',
+'    outCol += mk.rgb * mk.a;',
+'  }',
+'',
+'  gl_FragColor = vec4(outCol, 1.0);',
+'}'
+].join('\n');
+
+
+class GLRenderer {
+  constructor(cv) {
+    const attrs = {
+      alpha: false, antialias: false, depth: false, stencil: false,
+      premultipliedAlpha: false, preserveDrawingBuffer: false,
+      powerPreference: 'high-performance'
+    };
+    const gl = cv.getContext('webgl', attrs) || cv.getContext('experimental-webgl', attrs);
+    if (!gl) throw new Error('WebGL context unavailable');
+    this.gl = gl;
+    this.kind = 'WebGL';
+    this.eyeTex = gl.createTexture();
+    this.glyphTex = gl.createTexture();
+    this.markTex = gl.createTexture();
+    this.markVersion = -1;
+    this.build();
+  }
+
+  shader(type, src) {
+    const gl = this.gl;
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(sh) || 'unknown shader error';
+      gl.deleteShader(sh);
+      throw new Error(log);
+    }
+    return sh;
+  }
+
+  build() {
+    const gl = this.gl;
+    const vs = this.shader(gl.VERTEX_SHADER, VERT_SRC);
+    const fs = this.shader(gl.FRAGMENT_SHADER, FRAG_SRC);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || 'program link error');
+    }
+    this.prog = prog;
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'aPos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    this.u = {
+      res: gl.getUniformLocation(prog, 'uRes'),
+      grid: gl.getUniformLocation(prog, 'uGrid'),
+      atlas: gl.getUniformLocation(prog, 'uAtlas'),
+      time: gl.getUniformLocation(prog, 'uTime'),
+      glitch: gl.getUniformLocation(prog, 'uGlitch'),
+      seed: gl.getUniformLocation(prog, 'uSeed'),
+      scanY: gl.getUniformLocation(prog, 'uScanY'),
+      mark: gl.getUniformLocation(prog, 'uMark'),
+      markPos: gl.getUniformLocation(prog, 'uMarkPos'),
+      markScale: gl.getUniformLocation(prog, 'uMarkScale')
+    };
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.markTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+
+    gl.uniform1i(gl.getUniformLocation(prog, 'uEye'), 0);
+    gl.uniform1i(gl.getUniformLocation(prog, 'uGlyph'), 1);
+    gl.uniform1i(this.u.mark, 2);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+  }
+
+  resize() {
+    const gl = this.gl;
+    gl.viewport(0, 0, G.W, G.H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, G.cols, G.rows, 0,
+      gl.RGBA, gl.UNSIGNED_BYTE, G.data);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+  }
+
+  present() {
+    const gl = this.gl;
+    const u = this.u;
+    gl.viewport(0, 0, G.W, G.H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, G.cols, G.rows,
+      gl.RGBA, gl.UNSIGNED_BYTE, G.data);
+
+    gl.useProgram(this.prog);
+    gl.uniform2f(u.res, G.W, G.H);
+    gl.uniform2f(u.grid, G.cols, G.rows);
+    gl.uniform2f(u.atlas, atlas.cols, atlas.rows);
+    gl.uniform1f(u.time, state.t);
+    gl.uniform1f(u.glitch, state.glitch);
+    gl.uniform1f(u.seed, state.glitchSeed);
+    gl.uniform1f(u.scanY, state.scanY);
+
+    /* водяной знак канала: 2D-Canvas растеризуется один раз и кладётся
+       текстурой поверх кадра (аддитивно, по целым device-пикселям) */
+    const mark = channelMarkRect(G.W, G.H);
+    if (this.markVersion !== markLayer.version) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.markTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mark.cv);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      this.markVersion = markLayer.version;
+    }
+    gl.uniform2f(u.markPos, mark.x / G.W, mark.y / G.H);
+    gl.uniform2f(u.markScale, G.W / mark.cv.width, G.H / mark.cv.height);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Canvas2D-фолбэк: тот же кадр, но через fillText                    */
+/* ------------------------------------------------------------------ */
+
+class CanvasRenderer {
+  constructor(cv) {
+    const ctx = cv.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('Canvas2D context unavailable');
+    this.ctx = ctx;
+    this.kind = 'Canvas2D';
+    this.grad = null;
+    this.gradW = 0;
+    this.gradH = 0;
+    this.lastKey = -1;
+  }
+
+  resize() {
+    this.grad = null;
+    this.lastKey = -1;
+  }
+
+  present() {
+    const ctx = this.ctx;
+    const W = G.W, H = G.H;
+    if (!this.grad || this.gradW !== W || this.gradH !== H) {
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.04,
+                                         W * 0.5, H * 0.48, Math.max(W, H) * 0.72);
+      g.addColorStop(0, '#06101c');
+      g.addColorStop(0.5, '#020710');
+      g.addColorStop(1, '#000103');
+      this.grad = g;
+      this.gradW = W;
+      this.gradH = H;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = this.grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.font = '700 ' + atlas.fontPx + 'px ' + FONT_STACK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const data = G.data, cols = G.cols, rows = G.rows;
+    const cw = G.cellW, ch = G.cellH;
+    const glyphs = atlas.glyphs;
+    let lastKey = this.lastKey;
+    for (let r = 0; r < rows; r++) {
+      const y = r * ch + ch * 0.52;
+      for (let c = 0; c < cols; c++) {
+        const i = (r * cols + c) * 4;
+        const ci = data[i + 3];
+        if (!ci) continue;
+        const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+        if (key !== lastKey) {
+          lastKey = key;
+          ctx.fillStyle = rgbStr(data[i], data[i + 1], data[i + 2]);
+        }
+        ctx.fillText(glyphs[ci], c * cw + cw * 0.5, y);
+      }
+    }
+    this.lastKey = lastKey;
+
+    /* -------- водяной знак канала: 2D Canvas поверх кадра -------- */
+    const mark = channelMarkRect(W, H);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';   /* неоновое сложение */
+    ctx.shadowBlur = 0;
+    ctx.drawImage(mark.cv, mark.x, mark.y);
+    ctx.restore();
+  }
+}
+
+let renderer = null;
+
+function replaceCanvas() {
+  const old = canvas;
+  const nc = document.createElement('canvas');
+  nc.id = 'eye';
+  old.parentNode.replaceChild(nc, old);
+  canvas = nc;
+  canvas.width = G.W;
+  canvas.height = G.H;
+}
+
+function createRenderer() {
+  const forced2d = /[?&]renderer=2d/i.test(location.search);
+  if (!forced2d) {
+    try {
+      renderer = new GLRenderer(canvas);
+      return;
+    } catch (err) {
+      console.warn('[eye] WebGL недоступен, перехожу на Canvas2D:', err && err.message);
+      replaceCanvas();
+    }
+  }
+  renderer = new CanvasRenderer(canvas);
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Ввод: курсор по всему рабочему столу, клик, SPACE, стрелки         */
+/* ------------------------------------------------------------------ */
+
+function markPointer(x, y) {
+  state.mouseX = x;
+  state.mouseY = y;
+  state.mouseSeen = performance.now();
+}
+
+const hasPointer = ('PointerEvent' in window);
+
+window.addEventListener(hasPointer ? 'pointermove' : 'mousemove', (e) => {
+  markPointer(e.clientX, e.clientY);
+}, { passive: true });
+
+/* --- ОТКЛЮЧЕНО: нажатие левой кнопки мыши больше ничего не запускает.
+   Обработчик pointerdown / mousedown снят полностью: клик не вызывает
+   triggerGlitch(), не «пугает» зрачок и не форсирует моргание.
+   Остаются только плавное слежение глаза за курсором (pointermove /
+   mousemove) и естественное моргание по таймеру. Если клик-реакцию
+   когда-нибудь понадобится вернуть — раскомментировать блок ниже и
+   выставить CLICK_GLITCH_ENABLED = true.
+
+window.addEventListener(hasPointer ? 'pointerdown' : 'mousedown', (e) => {
+  if (e.button !== undefined && e.button !== 0) return;
+  markPointer(e.clientX, e.clientY);
+  triggerGlitch(0.85);
+  state.startle = Math.min(1, state.startle + 1.0);
+  queueBlink();
+}, { passive: true });
+
+*/
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.key === ' ') {
+    queueBlink();
+    state.startle = Math.min(1, state.startle + 0.35);
+    e.preventDefault();
+    return;
+  }
+  switch (e.key) {
+    case 'ArrowLeft':  state.yawOff = Math.max(-0.50, state.yawOff - 0.05); break;
+    case 'ArrowRight': state.yawOff = Math.min(0.50, state.yawOff + 0.05); break;
+    case 'ArrowUp':    state.pitchOff = Math.max(-0.35, state.pitchOff - 0.05); break;
+    case 'ArrowDown':  state.pitchOff = Math.min(0.35, state.pitchOff + 0.05); break;
+    case '0': state.yawOff = 0; state.pitchOff = 0; break;
+    default: break;
+  }
+});
+
+window.addEventListener('contextmenu', (e) => {
+  /* в оконном режиме браузера меню не нужно; в Lively его показывает оболочка */
+  if (!isLively) e.preventDefault();
+});
+
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.warn('[eye] WebGL context lost');
+});
+
+/* ------------------------------------------------------------------ */
+/*  Телеметрия по краям кадра                                         */
+/* ------------------------------------------------------------------ */
+
+const fmtSigned = (v) => (v >= 0 ? '+' : '-') + Math.abs(v).toFixed(2);
+const fmtPad = (v) => {
+  const n = Math.round(v);
+  const s = Math.abs(n).toString().padStart(4, '0');
+  return (n < 0 ? '-' : '+') + s;
+};
+const fmtBlink = (v) => String(v).padStart(3, '0');
+
+function updateHud() {
+  const s = state;
+  const mode = isLively ? 'DESKTOP' : 'BROWSER';
+  hudTL.innerHTML =
+    '<span class="k">OPTIC.ICE</span> // v2.0  cyan-iris\n' +
+    'FPS ' + s.fps.toFixed(1) + '   YAW ' + fmtSigned(s.yaw) +
+    '   PITCH ' + fmtSigned(s.pitch) + '\n' +
+    'TRACK X' + fmtPad(s.trackX) + ' Y' + fmtPad(s.trackY) + '\n' +
+    'PUPIL ' + s.pupil.toFixed(3) + '   BLINK ' + fmtBlink(s.blinks) + '   ' + mode;
+  hudBL.textContent = 'SPACE blink  ·  MOVE cursor  ·  click disabled';
+  hudBR.textContent = renderer.kind + '  ·  ' + G.cols + 'x' + G.rows
+    + '  ·  ' + G.W + 'x' + G.H;
+  hudTC.textContent = (performance.now() - s.mouseSeen) > 4200
+    ? '· AUTONOMOUS GAZE ·' : '';
+}
+
+/* ------------------------------------------------------------------ */
+/*  Главный цикл                                                      */
+/* ------------------------------------------------------------------ */
+
+let lastMs = performance.now();
+let hudTimer = 0;
+let resizeTimer = 0;
+let benchAcc = 0;
+let benchPresent = 0;
+let benchN = 0;
+
+function frame(ms) {
+  requestAnimationFrame(frame);
+  const dtRaw = (ms - lastMs) / 1000;
+  lastMs = ms;
+  const dt = Math.min(Math.max(dtRaw, 0.0004), 0.05);
+  if (dtRaw > 0.0006) state.fps = state.fps * 0.92 + (1 / dtRaw) * 0.08;
+
+  updateState(dt);
+  const tShade = performance.now();
+  shadeFrame();
+  const tPresent = performance.now();
+  renderer.present();
+  if (state.stats) {
+    benchAcc += tPresent - tShade;
+    benchPresent += performance.now() - tPresent;
+    benchN++;
+    if (benchN >= 120) {
+      console.log('[eye] shade ' + (benchAcc / benchN).toFixed(2) + ' ms · present '
+        + (benchPresent / benchN).toFixed(2) + ' ms · fps ' + state.fps.toFixed(1));
+      benchAcc = 0; benchPresent = 0; benchN = 0;
+    }
+  }
+
+  hudTimer -= dt;
+  if (hudTimer <= 0) {
+    hudTimer = 0.24;
+    updateHud();
+  }
+}
+
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    rebuildAll();
+    lastMs = performance.now();
+  }, 110);
+}, { passive: true });
+
+document.addEventListener('visibilitychange', () => {
+  pausedEl.style.display = document.hidden ? 'flex' : 'none';
+  lastMs = performance.now();
+});
+
+/* ------------------------------------------------------------------ */
+/*  Старт                                                             */
+/* ------------------------------------------------------------------ */
+
+function start() {
+  /* отладочные параметры: ?yaw=0&pitch=0&blink=0&pupil=0.15&glitch=0&stats=1 */
+  const qp = new URLSearchParams(location.search);
+  const qf = (k) => {
+    if (!qp.has(k)) return null;
+    const v = parseFloat(qp.get(k));
+    return isFinite(v) ? v : null;
+  };
+  const qYaw = qf('yaw');
+  const qPitch = qf('pitch');
+  state.stats = qp.has('stats');
+  if (qYaw !== null || qPitch !== null || qp.has('blink')) {
+    state.debugLock = true;
+    state.debugYaw = qYaw === null ? 0 : qYaw;
+    state.debugPitch = qPitch === null ? 0 : qPitch;
+    state.debugBlink = qf('blink') === null ? 0 : qf('blink');
+    state.debugPupil = qf('pupil');
+    state.debugGlitch = qf('glitch');
+  }
+
+  rebuildAll();
+  createRenderer();
+  renderer.resize();
+  console.log('[eye] renderer=' + renderer.kind + ' grid=' + G.cols + 'x' + G.rows
+    + ' cell=' + G.cellW.toFixed(2) + 'x' + G.cellH.toFixed(2)
+    + ' canvas=' + G.W + 'x' + G.H + ' live=' + isLively);
+  document.title = 'cyber blue ascii eye — ' + renderer.kind;
+  window.__eye = { state, G, atlas, get renderer() { return renderer; }, queueBlink, triggerGlitch };
+  updateHud();
+  requestAnimationFrame((t) => {
+    lastMs = t;
+    frame(t);
+  });
+}
+
+try {
+  start();
+} catch (err) {
+  console.error('[eye] fatal:', err);
+  document.title = 'cyber blue ascii eye — error';
+  hudTL.textContent = 'ERROR: ' + (err && err.message ? err.message : err);
+}
+
+})();
+</script>
+</body>
+</html>

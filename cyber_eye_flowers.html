@@ -1,0 +1,2176 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>cyber eye blooms — ascii eye with reactive flowers</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #000; overscroll-behavior: none;
+  }
+  body { position: fixed; inset: 0; cursor: default; }
+  #eye {
+    position: fixed; inset: 0; display: block;
+    width: 100vw; height: 100vh; background: #000;
+  }
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+
+  /* тонкая координатная сетка окружения поверх ASCII-фона */
+  #gridlines {
+    background-image:
+      repeating-linear-gradient(90deg, rgba(60, 152, 200, 0.050) 0 1px, transparent 1px 96px),
+      repeating-linear-gradient(0deg, rgba(60, 152, 200, 0.038) 0 1px, transparent 1px 96px);
+    opacity: 0.85;
+  }
+  /* виньетка: глаз остаётся центром композиции */
+  #vignette {
+    background:
+      radial-gradient(115% 92% at 50% 48%, rgba(0, 0, 0, 0) 34%,
+                      rgba(0, 0, 0, 0.42) 74%, rgba(0, 0, 0, 0.82) 100%);
+    mix-blend-mode: multiply;
+  }
+
+  #hud {
+    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+    font-size: clamp(9px, 1.08vmin, 15px);
+    line-height: 1.32;
+    letter-spacing: 0.055em;
+    color: rgba(92, 170, 208, 0.46);
+    text-shadow: 0 0 14px rgba(0, 128, 200, 0.22);
+    white-space: pre;
+  }
+  #hud .k { color: rgba(120, 214, 248, 0.62); }
+  #hud .d { color: rgba(58, 122, 160, 0.36); }
+
+  #hudTL { position: absolute; left: clamp(18px, 2.1vmin, 34px); top: clamp(15px, 1.7vmin, 28px); }
+  #hudBR { position: absolute; right: clamp(18px, 2.1vmin, 34px); bottom: clamp(15px, 1.7vmin, 26px); text-align: right; }
+  #hudTC { position: absolute; top: clamp(15px, 1.7vmin, 28px); left: 50%; transform: translateX(-50%); text-align: center; }
+
+  .corner {
+    position: absolute; width: clamp(18px, 2.4vmin, 40px); height: clamp(18px, 2.4vmin, 40px);
+    border: 0 solid rgba(96, 190, 238, 0.20);
+  }
+  .corner.tl { left: clamp(10px, 1.1vmin, 20px); top: clamp(10px, 1.1vmin, 20px); border-left-width: 1px; border-top-width: 1px; }
+  .corner.tr { right: clamp(10px, 1.1vmin, 20px); top: clamp(10px, 1.1vmin, 20px); border-right-width: 1px; border-top-width: 1px; }
+  .corner.bl { left: clamp(10px, 1.1vmin, 20px); bottom: clamp(10px, 1.1vmin, 20px); border-left-width: 1px; border-bottom-width: 1px; }
+  .corner.br { right: clamp(10px, 1.1vmin, 20px); bottom: clamp(10px, 1.1vmin, 20px); border-right-width: 1px; border-bottom-width: 1px; }
+
+  #paused {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    font: 500 clamp(11px, 1.3vmin, 18px)/1.4 Consolas, monospace;
+    color: rgba(110, 200, 240, 0.5); letter-spacing: 0.25em;
+  }
+</style>
+</head>
+<body>
+  <canvas id="eye"></canvas>
+  <div class="layer" id="vignette"></div>
+  <div class="layer" id="gridlines"></div>
+  <div class="layer" id="hud">
+    <div class="corner tl"></div><div class="corner tr"></div>
+    <div class="corner bl"></div><div class="corner br"></div>
+    <div id="hudTL"></div>
+    <div id="hudBR"></div>
+    <div id="hudTC"></div>
+  </div>
+  <div id="paused">PAUSED</div>
+
+<script>
+(() => {
+'use strict';
+
+/* =========================================================================
+   cyber_eye_flowers.html
+   -------------------------------------------------------------------------
+   Тот же 3D ASCII-глаз, что в cyber_blue_eye.html: та же геометрия сферы,
+   тот же наклон разреза (~13 град), те же ASCII-ресницы параллельно веку,
+   то же естественное моргание и слежение за курсором. Клик мыши по-прежнему
+   ничего не запускает — обработчик pointerdown / mousedown снят.
+
+   Два главных улучшения:
+
+   1) ИНТЕРАКТИВНЫЕ ASCII-ЦВЕТЫ НА ЗАДНЕМ ПЛАНЕ.
+      Пять кибер-цветков (2 слева и 3 справа от центра) растут от нижнего
+      края экрана, высота 18..32% экрана. Стебли, листья и многослойные
+      лепестки бутонов собраны из мелких глифов @ # % & * + / \ | :
+      в общей гамме сцены, с лёгким покачиванием. Когда курсор подходит к
+      бутону ближе 170 px, лепестки плавно раскрываются и обнажают яркую
+      светящуюся сердцевину; при отведении курсора бутон закрывается.
+      Цветы рисуются строго за глазом (мягкая маска по силуэту яблока).
+
+   2) СЕМЬ ЦВЕТОВЫХ ТЕМ для всей сцены сразу (радужка, свечение фона,
+      декор, бутоны), одиночное нажатие ArrowLeft / ArrowRight (без
+      preventDefault), переход плавно интерполируется:
+      ICE -> GOLD -> BLOOD -> MATRIX -> AMETHYST -> SAKURA -> CHROME.
+
+   Нижняя текстовая подсказка и водяной знак канала удалены.
+   ========================================================================= */
+
+/* ------------------------------------------------------------------ */
+/*  Константы сцены                                                    */
+/* ------------------------------------------------------------------ */
+
+const RAMP = " .'`,:;-~=+*oO#%@";          // палитра плотности (17 глифов)
+const LASH_GLYPHS = "|/'\\`(";             // только для ресниц (6 глифов)
+const EXTRA_GLYPHS = "&";                  // доп. глиф для лепестков цветов
+
+const EYE_R = 1.0;                          // радиус глазного яблока
+const CAM_DIST = 3.3;                       // расстояние до камеры
+const PLANE_H = 1.42;                       // половина высоты картинной плоскости
+const IRIS_ANGLE = 0.58;                    // угловой радиус радужки, рад (~33 град)
+const TILT_DEG = 13.0;                      // художественный наклон разреза глаз
+const TILT_RAD = TILT_DEG * Math.PI / 180;
+const TILT_CA = Math.cos(TILT_RAD);
+const TILT_SA = Math.sin(TILT_RAD);
+
+/* eyeCellsAcross — сколько ASCII-ячеек приходится на диаметр глаза,
+   чтобы на любом 4K/8K плотность глифов оставалась одинаковой. */
+const CFG = {
+  eyeCellsAcross: 112,
+  charRatio: 1.8,          // высота ячейки / ширина ячейки
+  maxCols: 480,
+  maxRows: 190
+};
+
+/* нормализованный свет и half-vector для блика роговицы */
+const LIGHT = norm3([-0.42, -0.62, 0.86]);
+const HALF = norm3([LIGHT[0], LIGHT[1], LIGHT[2] + 1.0]);
+
+/* цвета, которые одинаковы во всех темах */
+const C_PUPIL = [2, 4, 9];         // глубокий чёрный зрачок
+const C_LID   = [3, 6, 12];        // чёрная поверхность века
+const C_SPEC  = [255, 255, 255];   // блик роговицы
+
+/* реакция бутонов на курсор, px */
+const BLOOM_DIST = 170;            // ближе этого — лепестки начинают раскрываться
+const BLOOM_NEAR = 72;             // ближе этого — бутон раскрыт полностью
+
+/* ------------------------------------------------------------------ */
+/*  7 цветовых тем всей сцены: радужка, свечение фона, декор, бутоны    */
+/* ------------------------------------------------------------------ */
+
+const THEME_KEYS = [
+  'scleraLight', 'scleraShade', 'irisDeep', 'irisMid', 'irisHot', 'irisIce',
+  'rim', 'vein', 'glitch', 'lidGlow', 'lash', 'grid', 'code',
+  'bloomStem', 'bloomPetal', 'bloomCore', 'bloomLeaf',
+  'bgDeep', 'bgEdge', 'bgGlow', 'bgPulse', 'bgFar', 'bgScan'
+];
+
+const THEMES = [
+  /* 1 ---------------------------------------------- ледяной голубой */
+  {
+    name: 'ICE', label: 'ледяной циан',
+    scleraLight: [250, 254, 255], scleraShade: [172, 202, 232],
+    irisDeep: [3, 10, 42], irisMid: [22, 118, 210],
+    irisHot: [112, 236, 255], irisIce: [150, 232, 255],
+    rim: [156, 240, 255], vein: [46, 122, 186], glitch: [0, 236, 255],
+    lidGlow: [14, 84, 140], lash: [92, 210, 246],
+    grid: [20, 70, 104], code: [34, 146, 194],
+    bloomStem: [26, 104, 150], bloomPetal: [118, 225, 255],
+    bloomCore: [206, 250, 255], bloomLeaf: [30, 150, 186],
+    bgDeep: [0.0040, 0.0080, 0.0170], bgEdge: [0.0006, 0.0018, 0.0050],
+    bgGlow: [0.0110, 0.0400, 0.0700], bgPulse: [0.0030, 0.0105, 0.0195],
+    bgFar: [0.0018, 0.0064, 0.0118], bgScan: [0.0080, 0.0240, 0.0360]
+  },
+  /* 2 ------------------------------------------- ярко-жёлтый / янтарь */
+  {
+    name: 'GOLD', label: 'золотой неон',
+    scleraLight: [255, 253, 246], scleraShade: [228, 206, 164],
+    irisDeep: [46, 26, 0], irisMid: [206, 150, 8],
+    irisHot: [255, 224, 90], irisIce: [255, 240, 170],
+    rim: [255, 238, 170], vein: [168, 108, 20], glitch: [255, 214, 10],
+    lidGlow: [120, 80, 14], lash: [255, 214, 110],
+    grid: [104, 78, 20], code: [206, 160, 52],
+    bloomStem: [150, 104, 20], bloomPetal: [255, 214, 80],
+    bloomCore: [255, 250, 206], bloomLeaf: [140, 150, 40],
+    bgDeep: [0.0170, 0.0110, 0.0032], bgEdge: [0.0050, 0.0032, 0.0006],
+    bgGlow: [0.0700, 0.0500, 0.0110], bgPulse: [0.0190, 0.0140, 0.0030],
+    bgFar: [0.0110, 0.0080, 0.0018], bgScan: [0.0340, 0.0260, 0.0070]
+  },
+  /* 3 ----------------------------------------- кроваво-красный / малина */
+  {
+    name: 'BLOOD', label: 'кровавая малина',
+    scleraLight: [255, 248, 248], scleraShade: [232, 190, 196],
+    irisDeep: [40, 2, 8], irisMid: [200, 20, 38],
+    irisHot: [255, 120, 132], irisIce: [255, 178, 188],
+    rim: [255, 150, 162], vein: [150, 26, 42], glitch: [255, 40, 58],
+    lidGlow: [116, 14, 26], lash: [255, 120, 134],
+    grid: [102, 20, 30], code: [196, 58, 72],
+    bloomStem: [150, 26, 40], bloomPetal: [255, 88, 102],
+    bloomCore: [255, 196, 202], bloomLeaf: [160, 40, 60],
+    bgDeep: [0.0170, 0.0038, 0.0052], bgEdge: [0.0050, 0.0008, 0.0012],
+    bgGlow: [0.0680, 0.0120, 0.0180], bgPulse: [0.0190, 0.0040, 0.0058],
+    bgFar: [0.0110, 0.0024, 0.0034], bgScan: [0.0340, 0.0080, 0.0110]
+  },
+  /* 4 --------------------------------------- изумрудно-зелёный / матрица */
+  {
+    name: 'MATRIX', label: 'изумрудная матрица',
+    scleraLight: [248, 255, 248], scleraShade: [182, 226, 178],
+    irisDeep: [2, 36, 4], irisMid: [42, 196, 24],
+    irisHot: [150, 255, 120], irisIce: [186, 255, 160],
+    rim: [198, 255, 178], vein: [28, 140, 32], glitch: [57, 255, 20],
+    lidGlow: [16, 110, 16], lash: [140, 255, 110],
+    grid: [24, 92, 30], code: [56, 190, 58],
+    bloomStem: [28, 140, 40], bloomPetal: [110, 255, 86],
+    bloomCore: [214, 255, 196], bloomLeaf: [40, 170, 60],
+    bgDeep: [0.0038, 0.0170, 0.0052], bgEdge: [0.0008, 0.0050, 0.0012],
+    bgGlow: [0.0120, 0.0680, 0.0180], bgPulse: [0.0040, 0.0190, 0.0058],
+    bgFar: [0.0024, 0.0110, 0.0034], bgScan: [0.0080, 0.0340, 0.0110]
+  },
+
+  /* 5 ----------------------------------------- неоново-фиолетовый / аметист */
+  {
+    name: 'AMETHYST', label: 'неоновый аметист',
+    scleraLight: [252, 248, 255], scleraShade: [206, 186, 232],
+    irisDeep: [26, 3, 48], irisMid: [152, 40, 232],
+    irisHot: [216, 150, 255], irisIce: [230, 190, 255],
+    rim: [232, 186, 255], vein: [104, 40, 168], glitch: [190, 80, 255],
+    lidGlow: [68, 16, 120], lash: [206, 140, 255],
+    grid: [58, 26, 96], code: [140, 72, 204],
+    bloomStem: [96, 36, 150], bloomPetal: [196, 110, 255],
+    bloomCore: [242, 214, 255], bloomLeaf: [120, 60, 190],
+    bgDeep: [0.0128, 0.0040, 0.0230], bgEdge: [0.0038, 0.0008, 0.0060],
+    bgGlow: [0.0520, 0.0140, 0.0800], bgPulse: [0.0140, 0.0040, 0.0220],
+    bgFar: [0.0080, 0.0024, 0.0130], bgScan: [0.0260, 0.0090, 0.0380]
+  },
+  /* 6 ------------------------------------------- розово-коралловый / сакура */
+  {
+    name: 'SAKURA', label: 'розовая сакура',
+    scleraLight: [255, 250, 252], scleraShade: [236, 196, 212],
+    irisDeep: [46, 4, 22], irisMid: [232, 60, 124],
+    irisHot: [255, 168, 204], irisIce: [255, 196, 220],
+    rim: [255, 190, 214], vein: [168, 44, 94], glitch: [255, 110, 166],
+    lidGlow: [118, 22, 62], lash: [255, 150, 190],
+    grid: [100, 26, 58], code: [206, 74, 132],
+    bloomStem: [150, 50, 96], bloomPetal: [255, 118, 166],
+    bloomCore: [255, 214, 232], bloomLeaf: [170, 70, 130],
+    bgDeep: [0.0170, 0.0046, 0.0104], bgEdge: [0.0050, 0.0012, 0.0028],
+    bgGlow: [0.0660, 0.0140, 0.0320], bgPulse: [0.0190, 0.0050, 0.0130],
+    bgFar: [0.0110, 0.0028, 0.0062], bgScan: [0.0320, 0.0100, 0.0220]
+  },
+  /* 7 ----------------------------------------- серебристо-белый монохром */
+  {
+    name: 'CHROME', label: 'серебро монохром',
+    scleraLight: [255, 255, 255], scleraShade: [212, 222, 228],
+    irisDeep: [22, 28, 34], irisMid: [150, 166, 178],
+    irisHot: [226, 238, 244], irisIce: [238, 246, 250],
+    rim: [238, 246, 250], vein: [120, 136, 148], glitch: [232, 241, 245],
+    lidGlow: [72, 88, 102], lash: [216, 232, 240],
+    grid: [58, 70, 80], code: [146, 166, 180],
+    bloomStem: [110, 124, 136], bloomPetal: [206, 222, 232],
+    bloomCore: [248, 252, 255], bloomLeaf: [130, 150, 162],
+    bgDeep: [0.0100, 0.0116, 0.0130], bgEdge: [0.0026, 0.0032, 0.0038],
+    bgGlow: [0.0440, 0.0500, 0.0580], bgPulse: [0.0120, 0.0136, 0.0150],
+    bgFar: [0.0070, 0.0082, 0.0092], bgScan: [0.0220, 0.0260, 0.0300]
+  }
+];
+
+/* текущая (интерполированная) палитра сцены + переход между темами */
+const themeLive = {};
+const themeFrom = {};
+const themeTo = {};
+for (let tk = 0; tk < THEME_KEYS.length; tk++) {
+  const key = THEME_KEYS[tk];
+  themeLive[key] = [0, 0, 0];
+  themeFrom[key] = [0, 0, 0];
+  themeTo[key] = [0, 0, 0];
+}
+let themeIndex = 0;
+let themeMix = 1;
+
+function copyTheme(dst, src) {
+  for (let i = 0; i < THEME_KEYS.length; i++) {
+    const k = THEME_KEYS[i];
+    dst[k][0] = src[k][0];
+    dst[k][1] = src[k][1];
+    dst[k][2] = src[k][2];
+  }
+}
+copyTheme(themeLive, THEMES[0]);
+copyTheme(themeFrom, THEMES[0]);
+copyTheme(themeTo, THEMES[0]);
+
+/* одиночное нажатие ← / → : шаг на одну тему по кругу */
+function setTheme(idx) {
+  const n = THEMES.length;
+  const next = ((idx % n) + n) % n;
+  if (next === themeIndex && themeMix >= 1) return;
+  themeIndex = next;
+  copyTheme(themeFrom, themeLive);
+  copyTheme(themeTo, THEMES[themeIndex]);
+  themeMix = 0;
+  document.title = 'cyber eye blooms — ' + THEMES[themeIndex].name;
+}
+
+/* плавная интерполяция палитры за ~0.42 с */
+function lerpTheme(dt) {
+  if (themeMix >= 1) return;
+  themeMix = Math.min(1, themeMix + dt / 0.42);
+  const e = easeInOut(themeMix);
+  for (let i = 0; i < THEME_KEYS.length; i++) {
+    const k = THEME_KEYS[i];
+    const a = themeFrom[k], b = themeTo[k], o = themeLive[k];
+    o[0] = a[0] + (b[0] - a[0]) * e;
+    o[1] = a[1] + (b[1] - a[1]) * e;
+    o[2] = a[2] + (b[2] - a[2]) * e;
+  }
+}
+
+const BAYER8 = [
+  [0, 32, 8, 40, 2, 34, 10, 42],
+  [48, 16, 56, 24, 50, 18, 58, 26],
+  [12, 44, 4, 36, 14, 46, 6, 38],
+  [60, 28, 52, 20, 62, 30, 54, 22],
+  [3, 35, 11, 43, 1, 33, 9, 41],
+  [51, 19, 59, 27, 49, 17, 57, 25],
+  [15, 47, 7, 39, 13, 45, 5, 37],
+  [63, 31, 55, 23, 61, 29, 53, 21]
+];
+
+/* ------------------------------------------------------------------ */
+/*  Мелкая математика                                                  */
+/* ------------------------------------------------------------------ */
+
+function norm3(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+const clamp = (v, a, b) => (v < a ? a : (v > b ? b : v));
+const fract = (v) => v - Math.floor(v);
+
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function easeInOut(x) {
+  x = clamp(x, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+/* Детерминированный шум 0..1 из индекса (как hash01 в Python) */
+function hash01(i) {
+  return fract(Math.sin(i * 12.9898 + 78.233) * 43758.5453);
+}
+/* mulberry32: быстрый сидированный ГПСЧ для декора и анимации */
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function rng() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function makeGauss(rng) {
+  return () => {
+    const u = Math.max(1e-9, rng());
+    const v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+}
+
+const QMAP = new Uint8Array(256);          // 8bit -> 4bit-квантованный 8bit
+for (let i = 0; i < 256; i++) QMAP[i] = Math.round(((i * 16 / 256) | 0) * 255 / 15);
+
+const clampByte = (v) => (v < 0 ? 0 : (v > 255 ? 255 : v));
+
+let canvas = document.getElementById("eye");
+const hudTL = document.getElementById("hudTL");
+const hudBR = document.getElementById("hudBR");
+const hudTC = document.getElementById("hudTC");
+const pausedEl = document.getElementById("paused");
+const isLively = typeof window.lively !== "undefined";
+
+/* ------------------------------------------------------------------ */
+/*  Атлас глифов: растеризация, сортировка по покрытию, char_bounds     */
+/* ------------------------------------------------------------------ */
+
+const FONT_STACK = 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace';
+
+const atlas = {
+  canvas: null,
+  cellW: 8,
+  cellH: 16,
+  fontPx: 14,
+  cols: 8,
+  rows: 3,
+  glyphs: [],            // порядок = индекс глифа в атласе
+  ramp: "",              // рампа, отсортированная по покрытию
+  bounds: null,          // Float32Array(17) — пороги плотности
+  index: new Map(),      // символ -> индекс глифа
+  pipe: 0, slash: 0, baslash: 0, quote: 0, backtick: 0, minus: 0, plus: 0,
+  bloom: null            // индексы глифов для цветов (@ # % & * + / \ | :)
+};
+
+function buildAtlas(cellW, cellH) {
+  const cellWi = Math.max(4, Math.round(cellW));
+  const cellHi = Math.max(6, Math.round(cellH));
+  const fontPx = Math.max(6, Math.round(cellHi * 0.98));
+  const rampChars = RAMP.split("");
+  const lashChars = LASH_GLYPHS.split("");
+  const extraChars = EXTRA_GLYPHS.split("");
+  const all = rampChars.concat(lashChars, extraChars);
+  const colsA = 8;
+  const rowsA = Math.ceil(all.length / colsA);
+
+  /* 1) измеряем покрытие каждого глифа на временном холсте */
+  const tmp = document.createElement("canvas");
+  tmp.width = colsA * cellWi;
+  tmp.height = rowsA * cellHi;
+  const tctx = tmp.getContext("2d", { willReadFrequently: true });
+  tctx.clearRect(0, 0, tmp.width, tmp.height);
+  tctx.font = '700 ' + fontPx + 'px ' + FONT_STACK;
+  tctx.textAlign = "center";
+  tctx.textBaseline = "middle";
+  tctx.fillStyle = "#fff";
+
+  const cov = new Array(all.length);
+  for (let i = 0; i < all.length; i++) {
+    const gx = (i % colsA) * cellWi;
+    const gy = ((i / colsA) | 0) * cellHi;
+    tctx.fillText(all[i], gx + cellWi * 0.5, gy + cellHi * 0.53);
+    const px = tctx.getImageData(gx, gy, cellWi, cellHi).data;
+    let sum = 0;
+    for (let k = 3; k < px.length; k += 4) sum += px[k];
+    cov[i] = sum / (255 * cellWi * cellHi);
+  }
+
+  /* 2) плотная рампа сортируется по покрытию -> индексы глифов */
+  const order = rampChars.map((_, i) => i);
+  order.sort((a, b) => cov[a] - cov[b]);
+  const sortedRamp = order.map((i) => rampChars[i]);
+  atlas.glyphs = sortedRamp.concat(lashChars, extraChars);
+  atlas.ramp = sortedRamp.join("");
+
+  const nr = sortedRamp.length;
+  const bounds = new Float32Array(nr);
+  bounds[0] = -1;
+  for (let i = 1; i < nr; i++) {
+    bounds[i] = 0.5 * (cov[order[i]] + cov[order[i - 1]]);
+    if (bounds[i] <= bounds[i - 1]) bounds[i] = bounds[i - 1] + 1e-4;
+  }
+  atlas.bounds = bounds;
+
+  /* 3) рисуем финальный атлас уже в порядке индексов */
+  const cv = document.createElement("canvas");
+  cv.width = colsA * cellWi;
+  cv.height = rowsA * cellHi;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.font = '700 ' + fontPx + 'px ' + FONT_STACK;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#fff";
+  for (let i = 0; i < atlas.glyphs.length; i++) {
+    const gx = (i % colsA) * cellWi;
+    const gy = ((i / colsA) | 0) * cellHi;
+    ctx.fillText(atlas.glyphs[i], gx + cellWi * 0.5, gy + cellHi * 0.53);
+  }
+
+  atlas.canvas = cv;
+  atlas.cellW = cellWi;
+  atlas.cellH = cellHi;
+  atlas.fontPx = fontPx;
+  atlas.cols = colsA;
+  atlas.rows = rowsA;
+
+  atlas.index.clear();
+  for (let i = 0; i < atlas.glyphs.length; i++) atlas.index.set(atlas.glyphs[i], i);
+  const idx = (ch, dflt) => (atlas.index.has(ch) ? atlas.index.get(ch) : dflt);
+  atlas.pipe = idx("|", 0);
+  atlas.slash = idx("/", 0);
+  atlas.baslash = idx("\\", 0);
+  atlas.quote = idx("'", 0);
+  atlas.backtick = idx("`", 0);
+  atlas.minus = idx("-", 0);
+  atlas.plus = idx("+", 0);
+
+  /* глифы для стеблей, листьев и лепестков цветов */
+  atlas.bloom = {
+    at: idx("@", 0), hash: idx("#", 0), pct: idx("%", 0), amp: idx("&", 0),
+    star: idx("*", 0), plus: idx("+", 0), slash: idx("/", 0),
+    bslash: idx("\\", 0), pipe: idx("|", 0), colon: idx(":", 0),
+    eq: idx("=", 0), dot: idx(".", 0), semi: idx(";", 0)
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Сетка кадра: геометрия картинной плоскости и статичный декор        */
+/* ------------------------------------------------------------------ */
+
+const G = {
+  W: 0, H: 0, cols: 0, rows: 0, n: 0,
+  cellW: 0, cellH: 0, aspect: 1, dpr: 1,
+  c0: 0, c1: 0, r0: 0, r1: 0,
+  lashStep: 0, lashStepLo: 0,
+  PX: null, PY: null, PXR: null, PYR: null,
+  DX: null, DY: null, DZ: null,
+  AP_UP: null, AP_LO: null, AP_CORNER: null,
+  DECO_MASK: null, DECO_GI: null, DECO_LUM: null, DECO_K: null,
+  BG_LUM: null, DITHER: null, VIGNETTE: null,
+  GRAIN: [], SCAN: [],
+  data: null
+};
+
+function buildGrid() {
+  const cssW = Math.max(320, window.innerWidth || 1280);
+  const cssH = Math.max(240, window.innerHeight || 720);
+
+  /* ограничиваем число физических пикселей: на 4K x DPR2 шейдер всё равно
+     справится, но зачем греть GPU впустую на 33 Мпикс */
+  const dprCap = Math.sqrt(9.4e6 / (cssW * cssH));
+  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, dprCap));
+  const W = Math.round(cssW * dpr);
+  const H = Math.round(cssH * dpr);
+
+  /* каждая ячейка — один ASCII-глиф; диаметр глаза = eyeCellsAcross ячеек */
+  const eyePx = H / PLANE_H;
+  let cols = Math.round((W / eyePx) * CFG.eyeCellsAcross);
+  cols = Math.round(clamp(cols, 48, CFG.maxCols));
+  const cellW = W / cols;
+  let rows = Math.round(H / (cellW * CFG.charRatio));
+  rows = Math.round(clamp(rows, 20, CFG.maxRows));
+  const cellH = H / rows;
+  const n = cols * rows;
+  const aspect = W / H;
+
+  G.W = W; G.H = H; G.dpr = dpr;
+  G.cols = cols; G.rows = rows; G.n = n;
+  G.cellW = cellW; G.cellH = cellH; G.aspect = aspect;
+  G.data = new Uint8Array(n * 4);
+
+  const F32 = () => new Float32Array(n);
+  G.PX = F32(); G.PY = F32(); G.PXR = F32(); G.PYR = F32();
+  G.DX = F32(); G.DY = F32(); G.DZ = F32();
+  G.AP_UP = F32(); G.AP_LO = F32(); G.AP_CORNER = F32();
+  G.DECO_MASK = F32(); G.DECO_LUM = F32(); G.DECO_K = F32();
+  G.BG_LUM = F32(); G.DITHER = F32(); G.VIGNETTE = F32();
+  G.DECO_GI = new Int16Array(n).fill(-1);
+
+  const ca = TILT_CA, sa = TILT_SA;   /* единый наклон для века и ресниц */
+  const pxCol = new Float32Array(cols);
+  const pyRow = new Float32Array(rows);
+  for (let c = 0; c < cols; c++) {
+    pxCol[c] = ((c + 0.5) / cols - 0.5) * 2 * PLANE_H * aspect;
+  }
+  for (let r = 0; r < rows; r++) {
+    pyRow[r] = ((r + 0.5) / rows - 0.5) * 2 * PLANE_H;
+  }
+
+  let c0 = cols, c1 = 0, r0 = rows, r1 = 0;
+  for (let r = 0; r < rows; r++) {
+    const py = pyRow[r];
+    const base = r * cols;
+    for (let c = 0; c < cols; c++) {
+      const i = base + c;
+      const px = pxCol[c];
+      G.PX[i] = px;
+      G.PY[i] = py;
+
+      /* наклонный разрез глаза (~13 град, внешний уголок вверх) */
+      const pxr = ca * px - sa * py;
+      const pyr = sa * px + ca * py;
+      G.PXR[i] = pxr;
+      G.PYR[i] = pyr;
+
+      const uu = pxr / 1.16;
+      let s = 1 - uu * uu;
+      if (s < 0) s = 0;
+      G.AP_UP[i] = 0.52 * Math.pow(s, 0.95) * (1 + 0.08 * uu);
+      G.AP_LO[i] = 0.44 * Math.pow(s, 1.05);
+      G.AP_CORNER[i] = clamp(s * 1.7, 0, 1);
+
+      /* направления лучей из камеры */
+      const dx = px, dy = py, dz = -CAM_DIST;
+      const inv = 1 / Math.hypot(dx, dy, dz);
+      G.DX[i] = dx * inv; G.DY[i] = dy * inv; G.DZ[i] = dz * inv;
+
+      /* зона, свободная от декора: глаз остаётся центром композиции */
+      const socket = Math.hypot(pxr / 1.68, pyr / 1.02);
+      G.DECO_MASK[i] = smoothstep(0.95, 1.52, socket);
+
+      /* лёгкое ледяное гало вокруг глазницы -> фоновая яркость */
+      const hd = Math.hypot(pxr / 1.16, pyr / 0.62);
+      const halo = Math.exp(-Math.pow((hd - 1.05) / 0.30, 2)) * 0.10
+                 + Math.exp(-Math.pow(hd / 1.30, 2)) * 0.020;
+      G.BG_LUM[i] = 0.006 + halo * 0.55;
+
+      G.DITHER[i] = BAYER8[r & 7][c & 7] / 64 - 0.5;
+      const rb = Math.hypot(px, py);
+      const rv = clamp(rb / 1.55, 0, 1);
+      G.VIGNETTE[i] = 1 - 0.30 * rv * rv;
+
+      if (Math.abs(px) <= 1.24) { if (c < c0) c0 = c; if (c > c1) c1 = c; }
+      if (Math.abs(py) <= 1.24) { if (r < r0) r0 = r; if (r > r1) r1 = r; }
+    }
+  }
+  G.c0 = c0; G.c1 = c1 + 1;
+  G.r0 = r0; G.r1 = r1 + 1;
+
+  const cellX = (2 * PLANE_H * aspect) / cols;
+  G.lashStep = cellX * 2.1;
+  G.lashStepLo = cellX * 3.1;
+
+  canvas.width = W;
+  canvas.height = H;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Кибер-окружение: координатная сетка (ASCII) + дрейф символов        */
+/* ------------------------------------------------------------------ */
+
+function buildDeco() {
+  const { cols, rows, DECO_MASK, DECO_GI, DECO_LUM } = G;
+  const DECO_K = G.DECO_K;
+  DECO_GI.fill(-1);
+  DECO_LUM.fill(0);
+  DECO_K.fill(0);
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const m = DECO_MASK[i];
+      if (m <= 0.06) continue;
+
+      const vm = (c % 8 === 0);
+      const hm = (r % 6 === 0);
+      const dotted = ((r + c) % 2 === 0);
+      const node = (c % 24 === 0) && (r % 12 === 0);
+      const keep = node || (vm && hm) || ((vm !== hm) && dotted);
+      if (!keep) continue;
+
+      let gi;
+      if (node || (vm && hm)) gi = atlas.plus;
+      else if (vm) gi = atlas.pipe;
+      else gi = atlas.minus;
+
+      const gl = (node ? 0.95 : (vm && hm ? 0.70 : 0.45)) * m;
+      DECO_GI[i] = gi;
+      DECO_LUM[i] = 0.055 * gl;
+      DECO_K[i] = gl * 0.85;
+    }
+  }
+}
+
+/* микросимволы кода, дрейфующие по краям кадра */
+const particles = {
+  count: 58,
+  col: null, row: null, vcol: null, vrow: null,
+  gi: null, lum: null, tf: null,
+  oGi: null, oLum: null, oR: null, oG: null, oB: null,
+  touched: []
+};
+
+function initParticles() {
+  const { cols, rows, n } = G;
+  const count = particles.count;
+  const prng = makeRng(7);
+  const gauss = makeGauss(prng);
+
+  particles.col = new Float32Array(count);
+  particles.row = new Float32Array(count);
+  particles.vcol = new Float32Array(count);
+  particles.vrow = new Float32Array(count);
+  particles.gi = new Int16Array(count);
+  particles.lum = new Float32Array(count);
+  particles.tf = new Float32Array(count);
+
+  const codeChars = ":;~-=+*.'`|/";
+  for (let i = 0; i < count; i++) {
+    particles.col[i] = -2 + prng() * (cols + 4);
+    particles.row[i] = prng() * rows;
+    particles.vcol[i] = gauss() * 1.5;
+    particles.vrow[i] = 1.0 + prng() * 4.5;
+    const ch = codeChars[Math.floor(prng() * codeChars.length) % codeChars.length];
+    particles.gi[i] = atlas.index.has(ch) ? atlas.index.get(ch) : 0;
+    particles.lum[i] = 0.10 + prng() * 0.18;
+    particles.tf[i] = 0.35 + prng() * 0.65;
+  }
+
+  particles.oGi = new Int16Array(n).fill(-1);
+  particles.oLum = new Float32Array(n);
+  particles.oR = new Float32Array(n);
+  particles.oG = new Float32Array(n);
+  particles.oB = new Float32Array(n);
+  particles.touched.length = 0;
+}
+
+function updateParticles(dt, t) {
+  const p = particles;
+  const rowsF = G.rows;
+  for (let k = 0; k < p.count; k++) {
+    let rr = p.row[k] + p.vrow[k] * dt;
+    let cc = p.col[k] + (p.vcol[k] + Math.sin(t * 0.7 + p.row[k] * 0.35) * 0.9) * dt;
+    rr = ((rr % rowsF) + rowsF) % rowsF;
+    if (cc < -2) cc = G.cols + 2;
+    else if (cc > G.cols + 2) cc = -2;
+    p.row[k] = rr;
+    p.col[k] = cc;
+  }
+
+  /* прошлые оверрайды снимаем */
+  for (let q = 0; q < p.touched.length; q++) p.oGi[p.touched[q]] = -1;
+  p.touched.length = 0;
+
+  const codeCol = themeLive.code;
+  for (let k = 0; k < p.count; k++) {
+    const c = Math.floor(p.col[k]);
+    const r = Math.floor(p.row[k]);
+    if (c < 0 || c >= G.cols || r < 0 || r >= G.rows) continue;
+    const i = r * G.cols + c;
+    const m = G.DECO_MASK[i];
+    if (m <= 0.08) continue;
+    const tf = p.tf[k] * m;
+    p.oGi[i] = p.gi[k];
+    p.oLum[i] = p.lum[k] * m;
+    p.oR[i] = codeCol[0] * tf;
+    p.oG[i] = codeCol[1] * tf;
+    p.oB[i] = codeCol[2] * tf;
+    p.touched.push(i);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Зерно, скан-полосы                                                 */
+/* ------------------------------------------------------------------ */
+
+function buildNoise() {
+  const rng = makeRng(2024);
+  const gauss = makeGauss(rng);
+  G.GRAIN = [];
+  G.SCAN = [];
+  for (let f = 0; f < 8; f++) {
+    const a = new Float32Array(G.n);
+    for (let i = 0; i < G.n; i++) a[i] = gauss() * 0.012;
+    G.GRAIN.push(a);
+  }
+  for (let f = 0; f < 6; f++) {
+    const a = new Float32Array(G.rows);
+    for (let r = 0; r < G.rows; r++) a[r] = 1 - 0.05 * rng();
+    G.SCAN.push(a);
+  }
+}
+
+function rebuildAll() {
+  buildGrid();
+  buildAtlas(G.cellW, G.cellH);
+  buildDeco();
+  buildNoise();
+  initParticles();
+  initBloom();
+  if (renderer) renderer.resize();
+}
+
+/* ------------------------------------------------------------------ */
+/*  Анимационное состояние (пружина взгляда, моргание, зрачок, глитч)   */
+/* ------------------------------------------------------------------ */
+
+const rnd = makeRng((Math.random() * 0xffffffff) >>> 0);
+
+const state = {
+  t: 0,
+  yaw: 0, pitch: 0, yawV: 0, pitchV: 0,
+  yawOff: 0, pitchOff: 0,
+  blink: 0, blinkT0: -10, blinkDur: 0.30, blinks: 0,
+  nextBlink: 3.0,
+  pupil: 0.125,
+  startle: 0, glitch: 0, glitchSeed: 12345, lastGlitch: -10, lastStartle: -10,
+  grainI: 0, grainT: 0, scanI: 0, scanY: -8,
+  sacT: 0, sacX: 0, sacY: 0,
+  mousePrevX: null, mousePrevY: null,
+  mouseX: window.innerWidth * 0.5, mouseY: window.innerHeight * 0.5,
+  mouseSeen: -1e9,
+  trackX: window.innerWidth * 0.5, trackY: window.innerHeight * 0.5,
+  fps: 60,
+  debugLock: false, debugYaw: 0, debugPitch: 0, debugBlink: 0,
+  debugPupil: null, debugGlitch: null, stats: false
+};
+
+function queueBlink() {
+  const s = state;
+  if (s.t - s.blinkT0 < s.blinkDur * 0.8) return;
+  s.blinkT0 = s.t;
+  s.blinkDur = 0.26 + rnd() * 0.08;
+  s.blinks++;
+  if (rnd() < 0.18) s.nextBlink = s.t + s.blinkDur + 0.10 + rnd() * 0.12;
+  else s.nextBlink = s.t + 3.0 + rnd() * 2.0;
+}
+
+/* Предохранитель: полноэкранная вспышка/глитч символов отключена на уровне
+   самой функции. Даже если обработчик мыши когда-нибудь вернут или
+   triggerGlitch() вызовут вручную из консоли — кадр останется чистым.
+   Отладочный замороженный глитч (?glitch=0.5) пишет state.glitch напрямую
+   и продолжает работать для проверки шейдера. */
+const CLICK_GLITCH_ENABLED = false;
+
+function triggerGlitch(amount) {
+  if (!CLICK_GLITCH_ENABLED) return;
+  const s = state;
+  s.glitch = Math.min(1, Math.max(s.glitch, amount));
+  s.lastGlitch = s.t;
+  s.glitchSeed = (Math.imul(s.glitchSeed, 1103515245) + 12345) & 0x7FFFFFFF;
+}
+
+function updateState(dt) {
+  const s = state;
+  s.t += dt;
+
+  /* отладочный «стоп-кадр» (?yaw=&pitch=&blink=) — для проверки графики */
+  if (s.debugLock) {
+    s.yaw = s.debugYaw;
+    s.pitch = s.debugPitch;
+    s.yawV = 0; s.pitchV = 0;
+    s.blink = s.debugBlink;
+    if (s.debugPupil !== null) s.pupil = s.debugPupil;
+    s.glitch = s.debugGlitch === null ? 0 : s.debugGlitch;
+    s.startle = 0;
+    s.grainT -= dt;
+    if (s.grainT <= 0) {
+      s.grainT = 0.07;
+      s.grainI = (s.grainI + 1) % G.GRAIN.length;
+      s.scanI = (s.scanI + 1) % G.SCAN.length;
+    }
+    s.scanY = (s.t * 11.0) % (G.rows + 14.0) - 7.0;
+    updateParticles(dt, s.t);
+    return;
+  }
+
+  /* ---------------- взгляд: курсор мыши по всему экрану ---------------- */
+  const cssW = Math.max(320, window.innerWidth);
+  const cssH = Math.max(240, window.innerHeight);
+  const cx = cssW * 0.5, cy = cssH * 0.5;
+  let mx = s.mouseX, my = s.mouseY;
+
+  const idle = (performance.now() - s.mouseSeen) > 4200;
+  if (idle) {
+    /* в режиме обоев ввод может не доходить до окна — глаз живёт сам */
+    const t = s.t;
+    mx = cx + (Math.sin(t * 0.31) * 0.34 + Math.sin(t * 0.73 + 1.7) * 0.14) * cssW;
+    my = cy + (Math.sin(t * 0.27 + 0.6) * 0.24 + Math.sin(t * 0.61 + 3.1) * 0.12) * cssH;
+  }
+  s.trackX = mx;
+  s.trackY = my;
+
+  const focal = Math.max(320, 0.80 * cssH);
+  let tyaw = Math.atan2(mx - cx, focal);
+  let tpitch = Math.atan2(my - cy, focal);
+  tyaw = clamp(tyaw, -0.62, 0.62) + s.yawOff;
+  tpitch = clamp(tpitch, -0.40, 0.40) + s.pitchOff;
+
+  let speed = 0;
+  if (s.mousePrevX !== null && dt > 1e-4) {
+    speed = Math.hypot(mx - s.mousePrevX, my - s.mousePrevY) / dt;
+  }
+  s.mousePrevX = mx;
+  s.mousePrevY = my;
+
+  /* микросаккады, пока мышь почти неподвижна (глаз «живой») */
+  s.sacT -= dt;
+  if (s.sacT <= 0) {
+    s.sacT = 0.35 + rnd() * 1.05;
+    const amp = speed < 260 ? 0.010 : 0.004;
+    s.sacX = (rnd() * 2 - 1) * amp;
+    s.sacY = (rnd() * 2 - 1) * amp;
+  }
+  tyaw += s.sacX;
+  tpitch += s.sacY;
+
+  /* критически задемпфированная пружина -> плавный, но живой поворот */
+  const omega = 11.0;
+  s.yawV += ((tyaw - s.yaw) * omega * omega - 2 * omega * s.yawV) * dt;
+  s.pitchV += ((tpitch - s.pitch) * omega * omega - 2 * omega * s.pitchV) * dt;
+  s.yaw += s.yawV * dt;
+  s.pitch += s.pitchV * dt;
+
+  /* -------- резкое движение мыши -> только «испуг» зрачка --------
+     Полноэкранный глитч по скорости зрачка отключён полностью. */
+  if (speed > 2200 && s.t - s.lastStartle > 0.22) {
+    s.startle = Math.min(1, s.startle + 0.8);
+    s.lastStartle = s.t;
+  }
+  s.startle *= Math.exp(-dt / 0.22);
+
+  /* ---------------- моргание ---------------- */
+  if (s.t >= s.nextBlink) queueBlink();
+  const p = (s.t - s.blinkT0) / s.blinkDur;
+  if (p <= 0 || p >= 1) s.blink = 0;
+  else if (p < 0.34) s.blink = easeInOut(p / 0.34);
+  else s.blink = 1 - easeInOut((p - 0.34) / 0.66);
+  s.blink = clamp(s.blink, 0, 1);
+
+  /* ---------------- зрачок: дыхание + реакция ---------------- */
+  let target = 0.125
+    + 0.018 * Math.sin(s.t * 0.73)
+    + 0.010 * Math.sin(s.t * 1.91 + 1.3)
+    - 0.048 * s.blink
+    - 0.045 * s.startle
+    + 0.010 * s.glitch;
+  target = clamp(target, 0.072, 0.178);
+  s.pupil += (target - s.pupil) * (1 - Math.exp(-dt / 0.17));
+
+  /* ---------------- глитч, шум, атмосфера ---------------- */
+  s.glitch *= Math.exp(-dt / 0.17);
+  s.grainT -= dt;
+  if (s.grainT <= 0) {
+    s.grainT = 0.07;
+    s.grainI = (s.grainI + 1) % G.GRAIN.length;
+    s.scanI = (s.scanI + 1) % G.SCAN.length;
+  }
+  s.scanY = (s.t * 11.0) % (G.rows + 14.0) - 7.0;
+
+  updateParticles(dt, s.t);
+}
+
+/* ------------------------------------------------------------------ */
+/*  ИНТЕРАКТИВНЫЕ ASCII-ЦВЕТЫ НА ЗАДНЕМ ПЛАНЕ                          */
+/* ------------------------------------------------------------------ */
+/*  Пять кибер-цветков растут от нижнего края экрана (2 слева и 3 справа
+    от центра), высота 18..32% высоты экрана. Стебель + листья + бутон из
+    трёх слоёв лепестков (глифы @ # % & * + / \ | :). Близость курсора
+    плавно раскрывает бутон (порог 170 px) и обнажает светящуюся сердцевину;
+    при отведении курсора лепестки так же плавно закрываются. Все ячейки
+    цветов лежат вне силуэта глазного яблока — глаз всегда остаётся сверху. */
+
+const BLOOM_SPECS = [
+  /* fx — центр по ширине экрана, h — высота в долях высоты экрана */
+  { fx: 0.068, h: 0.320, lean: -0.085, phase: 0.00, scale: 1.00, petals: 9 },
+  { fx: 0.215, h: 0.205, lean: 0.070, phase: 2.13, scale: 0.80, petals: 8 },
+  { fx: 0.660, h: 0.185, lean: -0.050, phase: 4.37, scale: 0.74, petals: 7 },
+  { fx: 0.782, h: 0.245, lean: 0.060, phase: 1.21, scale: 0.88, petals: 8 },
+  { fx: 0.932, h: 0.300, lean: -0.075, phase: 3.44, scale: 0.96, petals: 9 }
+];
+
+const BLOOM_TAU = Math.PI * 2;
+
+const bloom = {
+  count: BLOOM_SPECS.length,
+  x: null, y: null, baseX: null, baseY: null,
+  headR: null, stemH: null, lean: null,
+  phase: null, scale: null, petals: null,
+  open: null, dist: null,
+  oGi: null, oLum: null, oR: null, oG: null, oB: null,
+  touched: [],
+  halfW: 1, halfH: 1
+};
+
+function initBloom() {
+  const n = bloom.count;
+  bloom.x = new Float32Array(n);
+  bloom.y = new Float32Array(n);
+  bloom.baseX = new Float32Array(n);
+  bloom.baseY = new Float32Array(n);
+  bloom.headR = new Float32Array(n);
+  bloom.stemH = new Float32Array(n);
+  bloom.lean = new Float32Array(n);
+  bloom.phase = new Float32Array(n);
+  bloom.scale = new Float32Array(n);
+  bloom.petals = new Int16Array(n);
+  bloom.open = new Float32Array(n);
+  bloom.dist = new Float32Array(n);
+
+  const halfH = PLANE_H;
+  const halfW = PLANE_H * G.aspect;
+  bloom.halfW = halfW;
+  bloom.halfH = halfH;
+
+  for (let k = 0; k < n; k++) {
+    const sp = BLOOM_SPECS[k];
+    const stemH = sp.h * 2 * PLANE_H;                 // высота в ед. плоскости
+    const headR = stemH * 0.165 * sp.scale;           // радиус раскрытого бутона
+    const pad = headR * 1.7 + 0.04;
+    let bx = (sp.fx - 0.5) * 2 * halfW;
+    bx = clamp(bx, -halfW + pad, halfW - pad);
+    const baseX = clamp(bx - sp.lean * stemH, -halfW + 0.03, halfW - 0.03);
+
+    bloom.x[k] = bx;
+    bloom.y[k] = halfH - stemH;
+    bloom.baseX[k] = baseX;
+    bloom.baseY[k] = halfH + 0.05;
+    bloom.headR[k] = headR;
+    bloom.stemH[k] = stemH;
+    bloom.lean[k] = sp.lean;
+    bloom.phase[k] = sp.phase;
+    bloom.scale[k] = sp.scale;
+    bloom.petals[k] = sp.petals;
+    bloom.open[k] = 0;
+    bloom.dist[k] = 1e9;
+  }
+
+  if (!bloom.oGi || bloom.oGi.length !== G.n) {
+    bloom.oGi = new Int16Array(G.n).fill(-1);
+    bloom.oLum = new Float32Array(G.n);
+    bloom.oR = new Float32Array(G.n);
+    bloom.oG = new Float32Array(G.n);
+    bloom.oB = new Float32Array(G.n);
+  } else {
+    bloom.oGi.fill(-1);
+  }
+  bloom.touched.length = 0;
+}
+
+/* одна ячейка цветка: координаты плоскости -> индекс ASCII-сетки */
+function bloomPlot(px, py, gi, lum, cr, cg, cb) {
+  const halfW = bloom.halfW, halfH = bloom.halfH;
+  if (px <= -halfW || px >= halfW || py <= -halfH || py >= halfH) return;
+  const c = ((px / (2 * halfW) + 0.5) * G.cols) | 0;
+  const r = ((py / (2 * halfH) + 0.5) * G.rows) | 0;
+  if (c < 0 || c >= G.cols || r < 0 || r >= G.rows) return;
+  const i = r * G.cols + c;
+
+  /* строго за глазом: не заходим на силуэт яблока (радиус ~1.05 ед.) */
+  const pxr = G.PXR[i], pyr = G.PYR[i];
+  const d = Math.sqrt(pxr * pxr + pyr * pyr);
+  const m = smoothstep(1.02, 1.20, d);
+  if (m < 0.10) return;
+
+  const l = lum * m;
+  if (bloom.oGi[i] >= 0) {
+    if (bloom.oLum[i] >= l) return;      /* уже занято более ярким лепестком */
+  } else {
+    bloom.touched.push(i);
+  }
+  bloom.oGi[i] = gi;
+  bloom.oLum[i] = l;
+  bloom.oR[i] = cr * m;
+  bloom.oG[i] = cg * m;
+  bloom.oB[i] = cb * m;
+}
+
+/* лист: три-четыре глифа, отходящих от стебля в сторону и чуть вверх */
+function bloomLeaf(x0, y0, bx, by, bend, s, side, len, stemC, leafC) {
+  const GX = atlas.bloom;
+  const ox = x0 + (bx - x0) * s + bend * Math.sin(Math.PI * 0.5 * s);
+  const oy = y0 + (by - y0) * s;
+  for (let j = 1; j <= 3; j++) {
+    const u = j / 3;
+    const lx = ox + side * len * u;
+    const ly = oy - len * 0.52 * u - len * 0.14 * u * u;
+    const gi = (j === 3) ? GX.star : (side > 0 ? GX.slash : GX.bslash);
+    const mixT = 0.34 + 0.52 * u;
+    bloomPlot(lx, ly, gi, 0.24 + 0.10 * u,
+      stemC[0] + (leafC[0] - stemC[0]) * mixT,
+      stemC[1] + (leafC[1] - stemC[1]) * mixT,
+      stemC[2] + (leafC[2] - stemC[2]) * mixT);
+  }
+}
+
+function updateBloom(t, dt) {
+  const p = bloom;
+  if (!p.oGi) return;
+  for (let q = 0; q < p.touched.length; q++) p.oGi[p.touched[q]] = -1;
+  p.touched.length = 0;
+
+  const halfW = p.halfW, halfH = p.halfH;
+  const cssW = G.W / G.dpr, cssH = G.H / G.dpr;
+  const mx = state.trackX, my = state.trackY;
+  const GX = atlas.bloom || {
+    at: 0, hash: 0, pct: 0, amp: 0, star: 0, plus: 0,
+    slash: 0, bslash: 0, pipe: 0, colon: 0, eq: 0, dot: 0, semi: 0
+  };
+  const TH = themeLive;
+  const stemC = TH.bloomStem, petalC = TH.bloomPetal;
+  const coreC = TH.bloomCore, leafC = TH.bloomLeaf;
+  const cellPlane = (2 * halfH) / G.rows;
+
+  for (let k = 0; k < p.count; k++) {
+    const stemH = p.stemH[k];
+    const headR = p.headR[k];
+    const phase = p.phase[k];
+    const bx = p.x[k], by = p.y[k];
+
+    /* ---- близость курсора: ближе 170 px -> лепестки раскрываются ---- */
+    const bxCss = (bx / (2 * halfW) + 0.5) * cssW;
+    const byCss = (by / (2 * halfH) + 0.5) * cssH;
+    const dist = Math.hypot(mx - bxCss, my - byCss);
+    p.dist[k] = dist;
+    const target = 1 - smoothstep(BLOOM_NEAR, BLOOM_DIST, dist);
+    p.open[k] += (target - p.open[k]) * (1 - Math.exp(-dt / 0.24));
+    const open = p.open[k];
+
+    /* ---- лёгкое покачивание всего цветка ---- */
+    const swayA = 0.055 + 0.030 * Math.sin(t * 0.31 + phase * 2.0);
+    const sway = Math.sin(t * 0.62 + phase) * swayA
+               + Math.sin(t * 1.27 + phase * 1.7) * swayA * 0.34;
+    const bend = sway * stemH;
+
+    /* ---- стебель: строка за строкой от земли до бутона ---- */
+    const x0 = p.baseX[k], y0 = p.baseY[k];
+    const rowBase = Math.min(G.rows - 1, Math.floor((y0 / (2 * halfH) + 0.5) * G.rows));
+    const rowTop = Math.max(0, Math.floor((y0 - stemH) / (2 * halfH) * G.rows + G.rows * 0.5));
+    const rowSpan = Math.max(1, rowBase - rowTop);
+
+    for (let r = rowTop; r <= rowBase; r++) {
+      const s = (rowBase - r) / rowSpan;              /* 0 у земли, 1 у бутона */
+      const bendS = bend * Math.sin(Math.PI * 0.5 * s);
+      const x = x0 + (bx - x0) * s + bendS;
+      const sPrev = Math.min(1, (rowBase - r + 1) / rowSpan);
+      const xPrev = x0 + (bx - x0) * sPrev + bend * Math.sin(Math.PI * 0.5 * sPrev);
+      const dx = xPrev - x;
+      let gi = GX.pipe;
+      if (Math.abs(dx) > 0.42 * cellPlane) gi = dx > 0 ? GX.slash : GX.bslash;
+      const pyv = ((r + 0.5) / G.rows - 0.5) * 2 * halfH;
+      const mixT = clamp((s - 0.72) / 0.28, 0, 1) * (0.35 + 0.65 * open);
+      bloomPlot(x, pyv, gi, 0.20 + 0.14 * s,
+        stemC[0] + (petalC[0] - stemC[0]) * mixT,
+        stemC[1] + (petalC[1] - stemC[1]) * mixT,
+        stemC[2] + (petalC[2] - stemC[2]) * mixT);
+    }
+
+    /* ---- два листа на стебле, в разные стороны ---- */
+    bloomLeaf(x0, y0, bx, by, bend, 0.42, (k % 2 ? 1 : -1), headR * 1.55, stemC, leafC);
+    bloomLeaf(x0, y0, bx, by, bend, 0.66, (k % 2 ? -1 : 1), headR * 1.20, stemC, leafC);
+
+    /* ---- бутон: три слоя лепестков, при открытии — яркая сердцевина ---- */
+    const headCx = bx + bend;
+    const headCy = by;
+
+    for (let layer = 0; layer < 3; layer++) {
+      const layerScale = layer === 0 ? 1.0 : (layer === 1 ? 0.72 : 0.46);
+      const layerN = layer === 0 ? p.petals[k]
+                   : (layer === 1 ? Math.max(5, p.petals[k] - 2)
+                                  : Math.max(4, p.petals[k] - 4));
+      const phaseOff = layer * 0.44 + 0.18;
+      const bright = 0.60 - 0.05 * layer;
+      const steps = layer === 0 ? 5 : 4;
+      const curlBase = 1.28 + 0.30 * layer;
+
+      for (let pk = 0; pk < layerN; pk++) {
+        const a0 = phaseOff + (pk / layerN) * BLOOM_TAU
+                 + Math.sin(t * 0.5 + phase + layer) * 0.04;
+        const dir = ((pk + layer) % 2 === 0) ? 1 : -1;
+        const curl = (1 - open) * curlBase + 0.10;
+
+        for (let ss = 1; ss <= steps; ss++) {
+          const u = ss / steps;
+          const rad = headR * layerScale * (0.18 + (0.86 + 0.36 * open) * u);
+          const ang = a0 + curl * Math.pow(u, 1.25) * dir;
+          const pxx = headCx + Math.cos(ang) * rad;
+          const pyy = headCy + Math.sin(ang) * rad * 0.94;
+
+          let gi;
+          if (u > 0.84) gi = GX.amp;
+          else if (u > 0.60) gi = GX.pct;
+          else if (u > 0.34) gi = GX.hash;
+          else gi = GX.at;
+          if (layer === 2 && u < 0.55) gi = GX.at;
+
+          const mixS = clamp(0.18 + 0.82 * u + 0.30 * open, 0, 1);
+          const l = bright * (0.55 + 0.38 * u) + 0.16 * open;
+          bloomPlot(pxx, pyy, gi, l,
+            stemC[0] + (petalC[0] - stemC[0]) * mixS,
+            stemC[1] + (petalC[1] - stemC[1]) * mixS,
+            stemC[2] + (petalC[2] - stemC[2]) * mixS);
+
+          /* ширина лепестка на внешней половине */
+          if (u > 0.44) {
+            const dw = (0.14 + 0.26 * open) * dir;
+            const a2 = ang + dw;
+            const r2 = rad * 0.97;
+            const c2 = mixS * 0.86;
+            bloomPlot(headCx + Math.cos(a2) * r2, headCy + Math.sin(a2) * r2 * 0.94,
+              GX.plus, l * 0.84,
+              stemC[0] + (petalC[0] - stemC[0]) * c2,
+              stemC[1] + (petalC[1] - stemC[1]) * c2,
+              stemC[2] + (petalC[2] - stemC[2]) * c2);
+          }
+        }
+      }
+    }
+
+    /* ---- чашелистики у основания бутона (глиф ':') ---- */
+    for (let a = 0; a < 3; a++) {
+      const ang = Math.PI * 0.5 + (a - 1) * 0.85;
+      bloomPlot(headCx + Math.cos(ang) * headR * 0.80,
+        headCy + Math.sin(ang) * headR * 0.80 * 0.94,
+        GX.colon, 0.30 + 0.10 * open,
+        stemC[0] * 1.1, stemC[1] * 1.1, stemC[2] * 1.1);
+    }
+
+    /* ---- светящаяся сердцевина: видна только в раскрытом бутоне ---- */
+    if (open > 0.05) {
+      const coreT = smoothstep(0.05, 0.82, open);
+      const coreR = headR * (0.14 + 0.32 * open);
+      bloomPlot(headCx, headCy, GX.at, 0.42 + 0.50 * coreT,
+        coreC[0], coreC[1], coreC[2]);
+      for (let a = 0; a < 8; a++) {
+        const ang = a / 8 * BLOOM_TAU - t * 0.35;
+        const rr = coreR * (a % 2 === 0 ? 1.0 : 0.56);
+        bloomPlot(headCx + Math.cos(ang) * rr, headCy + Math.sin(ang) * rr * 0.94,
+          (a % 2 === 0) ? GX.star : GX.hash, 0.48 + 0.34 * coreT,
+          coreC[0] * (0.85 + 0.15 * coreT),
+          coreC[1] * (0.85 + 0.15 * coreT),
+          coreC[2] * (0.85 + 0.15 * coreT));
+      }
+      for (let a = 0; a < 5; a++) {
+        const ang = a / 5 * BLOOM_TAU + t * 0.22 + phase;
+        const rr = coreR * 1.8;
+        bloomPlot(headCx + Math.cos(ang) * rr, headCy + Math.sin(ang) * rr * 0.94,
+          GX.plus, 0.30 + 0.28 * coreT,
+          petalC[0] * 0.9, petalC[1] * 0.9, petalC[2] * 0.9);
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Рендер кадра: 3D-нормали -> затенение -> выбор ASCII -> RGBA       */
+/* ------------------------------------------------------------------ */
+
+function shadeFrame() {
+  const s = state;
+  const cols = G.cols, rows = G.rows;
+  const data = G.data;
+  const PX = G.PX, PY = G.PY, PXR = G.PXR, PYR = G.PYR;
+  const AP_UP = G.AP_UP, AP_LO = G.AP_LO, AP_CORNER = G.AP_CORNER;
+  const DECO_MASK = G.DECO_MASK, DECO_GI = G.DECO_GI, DECO_K = G.DECO_K;
+  const BG_LUM = G.BG_LUM, DITHER = G.DITHER, VIGNETTE = G.VIGNETTE;
+  const grainFrame = G.GRAIN[s.grainI];
+  const scanFrame = G.SCAN[s.scanI];
+  const bounds = atlas.bounds;
+  const nr = bounds.length;
+  const pbuf = particles;
+  const fbuf = bloom;
+
+  /* палитра активной темы (плавно интерполируется между темами) */
+  const TH = themeLive;
+  const T_SCL_L = TH.scleraLight, T_SCL_S = TH.scleraShade;
+  const T_IR_D = TH.irisDeep, T_IR_M = TH.irisMid;
+  const T_IR_H = TH.irisHot, T_IR_I = TH.irisIce;
+  const T_RIM = TH.rim, T_VEIN = TH.vein, T_GLITCH = TH.glitch;
+  const T_LID = TH.lidGlow, T_LASH = TH.lash, T_GRID = TH.grid;
+
+  /* --- поворот: Ry(yaw) * Rx(-pitch) --- */
+  const cyaw = Math.cos(s.yaw), syaw = Math.sin(s.yaw);
+  const cpit = Math.cos(s.pitch), spit = Math.sin(s.pitch);
+  const R0 = cyaw, R1 = -syaw * spit, R2 = syaw * cpit;
+  const R3 = 0.0, R4 = cpit, R5 = spit;
+  const R6 = -syaw, R7 = -cyaw * spit, R8 = cyaw * cpit;
+
+  /* камера в системе глаза */
+  const o0 = CAM_DIST * R6, o1 = CAM_DIST * R7, o2 = CAM_DIST * R8;
+  const oo = o0 * o0 + o1 * o1 + o2 * o2 - EYE_R * EYE_R;
+
+  /* веки и зрачок текущего кадра */
+  const kOpen = 1 - s.blink;
+  const kUp = Math.pow(kOpen, 0.85);
+  const kLo = Math.pow(kOpen, 1.15);
+  const cy0 = 0.02 + 0.10 * (s.pitch / 0.40);
+  const pa = s.pupil;
+  const glitchAmt = s.glitch;
+
+  const c0 = G.c0, c1 = G.c1, r0 = G.r0, r1 = G.r1;
+  const gStep = 0.7 + 1.2 * glitchAmt;
+
+  for (let r = 0; r < rows; r++) {
+    const base = r * cols;
+    const scanK = scanFrame[r];
+    const sdy = (r - s.scanY) / 2.4;
+    const band = 0.045 * Math.exp(-sdy * sdy);
+    const inRow = (r >= r0 && r < r1);
+
+    for (let c = 0; c < cols; c++) {
+      const i = base + c;
+      let lum = 0, cr = 0, cg = 0, cb = 0;
+      let gi = -1;
+      let hit = false;
+      const grainVal = grainFrame[i];
+
+      if (inRow && c >= c0 && c < c1) {
+        const px = PX[i], py = PY[i], pxr = PXR[i], pyr = PYR[i];
+        const dx = G.DX[i], dy = G.DY[i], dz = G.DZ[i];
+
+        /* --- луч-кастинг сферы, ближайшее пересечение --- */
+        const dlx = dx * R0 + dy * R3 + dz * R6;
+        const dly = dx * R1 + dy * R4 + dz * R7;
+        const dlz = dx * R2 + dy * R5 + dz * R8;
+        const b = dlx * o0 + dly * o1 + dlz * o2;
+        const disc = b * b - oo;
+
+        if (disc > 0) {
+          hit = true;
+          const th = -b - Math.sqrt(disc);
+          const nlx = o0 + th * dlx;
+          const nly = o1 + th * dly;
+          const nlz = o2 + th * dlz;
+
+          /* нормаль в мировых координатах */
+          const nx = R0 * nlx + R1 * nly + R2 * nlz;
+          const ny = R3 * nlx + R4 * nly + R5 * nlz;
+          const nz = R6 * nlx + R7 * nly + R8 * nlz;
+
+          const diff = clamp(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2], 0, 1);
+          const ndh = clamp(nx * HALF[0] + ny * HALF[1] + nz * HALF[2], 0, 1);
+          const ndh2 = ndh * ndh, ndh4 = ndh2 * ndh2;
+          const spec = Math.pow(ndh, 90);
+          const sheen = ndh4 * ndh4 * ndh4 * ndh4;      /* ndh^16 */
+          const ndotv = clamp(nz, 0, 1);
+          const fres = Math.pow(1 - ndotv, 3);
+
+          const ang = Math.acos(clamp(nlz, -1, 1));
+          const rIris = ang / IRIS_ANGLE;
+          const phi = Math.atan2(nly, nlx);
+
+          /* прожилки в системе глаза (вращаются вместе с яблоком) */
+          const wob = Math.sin(nly * 17.0);
+          const veinRaw = Math.sin(nlx * 24.0 + 2.4 * wob) * Math.sin(nly * 27.0 + 1.9 * wob);
+          const vein = smoothstep(0.80, 0.995, veinRaw);
+
+          /* --- радужка: волокна, крипты, колларетта, лимб --- */
+          const wob2 = Math.sin(phi * 9.0);
+          const fib = 0.5 + 0.5 * Math.sin(phi * 41.0 + 2.4 * wob2 + 2.2 * rIris);
+          const fib2 = 0.5 + 0.5 * Math.sin(phi * 19.0 + 4.2 * rIris + 2.4 * Math.sin(phi * 3.7));
+          const crypt = 0.5 + 0.5 * Math.sin(rIris * 13.0 + 2.2 * wob2 + 1.1);
+          const tex = 0.45 * fib + 0.25 * fib2 + 0.30 * crypt;
+          const cd1 = (rIris - 0.46) / 0.11;
+          const collar = Math.exp(-cd1 * cd1);
+          const in1 = (rIris - 0.14) / 0.10;
+          const inner = Math.exp(-in1 * in1) * 0.7;
+          const limbus = smoothstep(0.74, 1.02, rIris);
+          const irisVein = vein * smoothstep(0.12, 0.85, rIris);
+          const iceFib = clamp(0.55 * fib + 0.45 * fib2, 0, 1);
+
+          const irisLum = clamp(0.20 + 0.42 * tex + 0.32 * collar + 0.22 * inner
+            + 0.28 * diff - 0.50 * limbus - 0.28 * irisVein, 0, 1);
+          const mixc = clamp(0.08 + 0.58 * tex + 0.45 * collar + 0.26 * inner, 0, 1);
+          let ir = T_IR_D[0] + (T_IR_M[0] - T_IR_D[0]) * mixc;
+          let ig = T_IR_D[1] + (T_IR_M[1] - T_IR_D[1]) * mixc;
+          let ib = T_IR_D[2] + (T_IR_M[2] - T_IR_D[2]) * mixc;
+
+          /* светлые волокна радужки поверх насыщенного тона */
+          const iceMix = clamp(iceFib * 0.26 * (1 - limbus), 0, 1);
+          ir += (T_IR_I[0] - ir) * iceMix;
+          ig += (T_IR_I[1] - ig) * iceMix;
+          ib += (T_IR_I[2] - ib) * iceMix;
+
+          /* свечение колларетты и зоны у зрачка */
+          const hotMix = clamp(collar * 0.55 + inner * 0.45, 0, 1);
+          ir += (T_IR_H[0] - ir) * hotMix;
+          ig += (T_IR_H[1] - ig) * hotMix;
+          ib += (T_IR_H[2] - ib) * hotMix;
+
+          /* тёмный ободок (лимб) + прожилки */
+          const dark = clamp(0.62 * limbus + 0.28 * irisVein, 0, 0.95);
+          const dk = 1 - dark;
+          ir *= dk; ig *= dk; ib *= dk;
+          const deepMix = clamp(0.66 * limbus, 0, 1);
+          ir += (T_IR_D[0] - ir) * deepMix;
+          ig += (T_IR_D[1] - ig) * deepMix;
+          ib += (T_IR_D[2] - ib) * deepMix;
+
+          /* --- зрачок --- */
+          const pup = smoothstep(-0.010, 0.010, pa - ang);
+          const prd = (ang - pa) / 0.014;
+          const pupRing = Math.exp(-prd * prd) * 0.55;
+          const pupLum = 0.006 + 0.045 * pupRing;
+          const pupK = 0.7 + 0.5 * diff;
+
+          /* --- белок --- */
+          const sclVein = vein * smoothstep(0.90, 1.50, rIris) * 0.55;
+          const corner = clamp(Math.abs(px) / 1.10, 0, 1);
+          const corner2 = corner * corner;
+          const sd = clamp(0.45 + 0.55 * diff, 0, 1);
+          let sr = T_SCL_S[0] + (T_SCL_L[0] - T_SCL_S[0]) * sd;
+          let sg = T_SCL_S[1] + (T_SCL_L[1] - T_SCL_S[1]) * sd;
+          let sb = T_SCL_S[2] + (T_SCL_L[2] - T_SCL_S[2]) * sd;
+          sr += (T_VEIN[0] - sr) * sclVein;
+          sg += (T_VEIN[1] - sg) * sclVein;
+          sb += (T_VEIN[2] - sb) * sclVein;
+          const cdark = 1 - 0.22 * corner2;
+          sr *= cdark; sg *= cdark; sb *= cdark;
+          const sclLum = clamp(0.52 + 0.50 * diff + 0.10 * fres + 1.05 * spec
+            + 0.18 * sheen - 0.16 * sclVein - 0.22 * corner2, 0, 1);
+
+          /* --- сборка глаза: белок -> радужка -> зрачок -> блик --- */
+          const irisT = smoothstep(-0.018, 0.018, IRIS_ANGLE - ang);
+          lum = sclLum + (irisLum - sclLum) * irisT;
+          cr = sr + (ir - sr) * irisT;
+          cg = sg + (ig - sg) * irisT;
+          cb = sb + (ib - sb) * irisT;
+
+          lum += (pupLum - lum) * pup;
+          cr += (C_PUPIL[0] * pupK - cr) * pup;
+          cg += (C_PUPIL[1] * pupK - cg) * pup;
+          cb += (C_PUPIL[2] * pupK - cb) * pup;
+
+          const ring = 0.45 * pupRing * (1 - pup);
+          lum += 0.55 * pupRing * (1 - pup) + 1.15 * spec + 0.10 * sheen;
+          cr += (T_RIM[0] - cr) * ring;
+          cg += (T_RIM[1] - cg) * ring;
+          cb += (T_RIM[2] - cb) * ring;
+
+          /* блик роговицы: на радужке слабее, чтобы не «выбеливать» цвет */
+          const specMix = clamp(spec * 2.6, 0, 1) * (1 - 0.45 * irisT);
+          cr += (C_SPEC[0] - cr) * specMix;
+          cg += (C_SPEC[1] - cg) * specMix;
+          cb += (C_SPEC[2] - cb) * specMix;
+
+          /* мягкое свечение по краю радужки */
+          const egd = (rIris - 1.04) / 0.09;
+          const edgeGlow = Math.exp(-egd * egd) * 0.45;
+          lum += 0.18 * edgeGlow;
+          cr += (T_RIM[0] - cr) * 0.16 * edgeGlow;
+          cg += (T_RIM[1] - cg) * 0.16 * edgeGlow;
+          cb += (T_RIM[2] - cb) * 0.16 * edgeGlow;
+
+          /* цифровые глитч-помехи по краю радужки / лимбу */
+          const eed = (rIris - 0.99) / 0.055;
+          const edge = Math.exp(-eed * eed);
+          if (grainVal > 0.0118 && edge > 0.40) {
+            lum = 0.55;
+            cr = T_GLITCH[0]; cg = T_GLITCH[1]; cb = T_GLITCH[2];
+          }
+
+          /* -------- веки: наклонная апертура-«миндалина» -------- */
+          const upE = cy0 - AP_UP[i] * kUp;
+          const loE = cy0 + AP_LO[i] * kLo;
+          const dUp = pyr - upE;
+          const dLo = loE - pyr;
+          const inside = Math.min(dUp, dLo);
+          const tIn = smoothstep(-0.007, 0.007, inside);
+
+          /* мягкая тень от век на глазном яблоке */
+          const shUp = Math.exp(-Math.min(Math.max(dUp, 0), 1.2) / 0.055);
+          const shLo = Math.exp(-Math.min(Math.max(dLo, 0), 1.2) / 0.090);
+          const sh = 1 - 0.34 * shUp - 0.20 * shLo;
+          lum *= sh; cr *= sh; cg *= sh; cb *= sh;
+
+          /* поверхность века: почти чёрная с холодным свечением и складками */
+          const outD = Math.max(-inside, 0);
+          const outUp = upE - pyr;
+          const outLo = pyr - loE;
+          const outDi = outD / 0.085;
+          const glowL = Math.exp(-outDi * outDi);
+          const apCorner = AP_CORNER[i];
+          const cu1 = (outUp - 0.090) / 0.018;
+          const cu2 = (outUp - 0.175) / 0.034;
+          const cl1 = (outLo - 0.075) / 0.024;
+          const creaseU = Math.exp(-cu1 * cu1) * apCorner;
+          const creaseU2 = Math.exp(-cu2 * cu2) * apCorner * 0.55;
+          const creaseL = Math.exp(-cl1 * cl1) * apCorner * 0.60;
+          const lidLum = 0.006 + 0.20 * glowL + 0.30 * creaseU
+            + 0.13 * creaseU2 + 0.15 * creaseL;
+          const glowMix = clamp(glowL * 1.1, 0, 1);
+          let lr = C_LID[0] + (T_LID[0] - C_LID[0]) * glowMix;
+          let lg = C_LID[1] + (T_LID[1] - C_LID[1]) * glowMix;
+          let lb = C_LID[2] + (T_LID[2] - C_LID[2]) * glowMix;
+          const creaseMix = clamp(creaseU * 0.75 + creaseU2 * 0.35 + creaseL * 0.45, 0, 1);
+          lr += (T_LID[0] * 1.35 - lr) * creaseMix;
+          lg += (T_LID[1] * 1.35 - lg) * creaseMix;
+          lb += (T_LID[2] * 1.35 - lb) * creaseMix;
+          const invT = 1 - tIn;
+          lum = lum * tIn + lidLum * invT;
+          cr = cr * tIn + lr * invT;
+          cg = cg * tIn + lg * invT;
+          cb = cb * tIn + lb * invT;
+
+          /* «подводка» по кромке века */
+          const rimq = Math.abs(inside) / 0.014;
+          const riml = Math.exp(-rimq * rimq) * apCorner * 0.9;
+          lum += 0.30 * riml;
+          const rimMix = 0.55 * riml;
+          cr += (T_RIM[0] - cr) * rimMix;
+          cg += (T_RIM[1] - cg) * rimMix;
+          cb += (T_RIM[2] - cb) * rimMix;
+
+          /* -------- ресницы (в системе координат наклонённого глаза) --------
+             Гребёнка корней и «веер» считаются по уже повёрнутым координатам
+             pxr/pyr — тем же TILT, что и разрез век. Поэтому ресницы идут
+             строго параллельно наклонному контуру века и вместе с ним
+             сжимаются/расходятся при моргании (через upE/loE). */
+          const fan = Math.tanh(pxr * 2.6);
+          const apUp = AP_UP[i], apLo = AP_LO[i];
+
+          /* верхние: гребёнка корней с индивидуальной длиной */
+          let lout = upE - pyr;
+          if (lout > 0 && lout < 0.20 && apUp > 0.09) {
+            const t0 = Math.min(1, lout / 0.115);
+            const xb = pxr - fan * 0.085 * Math.pow(t0, 1.7);
+            const stepU = G.lashStep;
+            const rootU = Math.floor((xb + 2.0) / stepU);
+            if (hash01(rootU) < 0.66) {
+              const lnU = 0.055 + 0.090 * hash01(rootU * 1.37 + 11.0);
+              const tU = lout / lnU;
+              const frU = (xb + 2.0) / stepU - rootU - 0.5;
+              if (Math.abs(frU) < 0.32 && tU > 0 && tU < 1) {
+                /* наклон пера в повёрнутой системе -> направление на экране */
+                const slopeR = fan * 0.085 * 1.7 * Math.pow(tU, 0.7) / lnU;
+                const gdx = TILT_SA - TILT_CA * slopeR;   /* «вниз» по x экрана */
+                const gdy = TILT_CA + TILT_SA * slopeR;   /* «вниз» по y экрана */
+                const slopeU = Math.abs(gdx / gdy);
+                gi = slopeU < 0.15 ? atlas.pipe
+                   : (gdx > 0 ? atlas.baslash : atlas.slash);
+                if (tU > 0.84) gi = atlas.quote;
+                lum += 0.16 + 0.20 * tU;
+                const tmU = 0.42 + 0.58 * tU;
+                cr = T_LASH[0] * tmU; cg = T_LASH[1] * tmU; cb = T_LASH[2] * tmU;
+              }
+            }
+          }
+
+          /* нижние: реже, короче, загибаются вниз */
+          lout = pyr - loE;
+          if (lout > 0 && lout < 0.12 && apLo > 0.08) {
+            const t0 = Math.min(1, lout / 0.048);
+            const xb = pxr - fan * 0.035 * Math.pow(t0, 1.5);
+            const stepL = G.lashStepLo;
+            const rootL = Math.floor((xb + 2.0) / stepL);
+            if (hash01(rootL * 2.7 + 5.0) < 0.38) {
+              const lnL = 0.030 + 0.045 * hash01(rootL * 3.1 + 7.0);
+              const tL = lout / lnL;
+              const frL = (xb + 2.0) / stepL - rootL - 0.5;
+              if (Math.abs(frL) < 0.30 && tL > 0 && tL < 1) {
+                const slopeR = fan * 0.035 * 1.5 * Math.pow(tL, 0.6) / lnL;
+                const gdx = TILT_CA * slopeR + TILT_SA;   /* «вниз» по x экрана */
+                const gdy = TILT_CA - TILT_SA * slopeR;   /* «вниз» по y экрана */
+                const slopeL = Math.abs(gdx / gdy);
+                gi = slopeL < 0.13 ? atlas.pipe
+                   : (gdx > 0 ? atlas.baslash : atlas.slash);
+                if (tL > 0.80) gi = atlas.backtick;
+                lum += 0.09 + 0.16 * tL;
+                const tmL = 0.30 + 0.55 * tL;
+                cr = T_LASH[0] * tmL; cg = T_LASH[1] * tmL; cb = T_LASH[2] * tmL;
+              }
+            }
+          }
+          }
+        }
+
+      /* -------- фон: чёрный + кибер-атмосфера в цвете темы -------- */
+      if (!hit) {
+        const dcol = DECO_K[i];
+        lum = BG_LUM[i] + G.DECO_LUM[i];
+        cr = T_GRID[0] * dcol;
+        cg = T_GRID[1] * dcol;
+        cb = T_GRID[2] * dcol;
+      }
+      if (DECO_MASK[i] > 0.06) gi = DECO_GI[i];
+
+      /* дрейфующие микросимволы кода поверх декора */
+      if (pbuf.oGi[i] >= 0) {
+        gi = pbuf.oGi[i];
+        if (pbuf.oLum[i] > lum) lum = pbuf.oLum[i];
+        cr = pbuf.oR[i]; cg = pbuf.oG[i]; cb = pbuf.oB[i];
+      }
+
+      /* -------- ASCII-цветы на заднем плане (за глазом) -------- */
+      if (fbuf.oGi[i] >= 0) {
+        gi = fbuf.oGi[i];
+        lum = fbuf.oLum[i];
+        cr = fbuf.oR[i]; cg = fbuf.oG[i]; cb = fbuf.oB[i];
+      }
+
+      /* -------- зерно, скан-полоса, виньетка -------- */
+      lum += grainVal * gStep + band;
+      lum *= scanK * VIGNETTE[i];
+      if (lum < 0) lum = 0; else if (lum > 1) lum = 1;
+
+      /* -------- квантование яркости в ASCII-глиф -------- */
+      let level = lum + DITHER[i] * 0.85;
+      if (level < 0) level = 0; else if (level > 1) level = 1;
+      let ci = 0;
+      for (let q = 1; q < nr; q++) {
+        if (bounds[q] <= level) ci = q; else break;
+      }
+      if (gi >= 0) ci = gi;
+
+      /* цвет: 4 бита на канал + дизеринг (как tile-cache в Python) */
+      const cdith = DITHER[i] * 22.0;
+      const o4 = i * 4;
+      data[o4]     = QMAP[clampByte(cr + cdith) | 0];
+      data[o4 + 1] = QMAP[clampByte(cg + cdith) | 0];
+      data[o4 + 2] = QMAP[clampByte(cb + cdith) | 0];
+      data[o4 + 3] = ci;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  WebGL-композитор: альфа-маска глифа x цвет ячейки + кибер-фон      */
+/* ------------------------------------------------------------------ */
+
+const VERT_SRC = [
+  'attribute vec2 aPos;',
+  'varying vec2 vUV;',
+  'void main() {',
+  '  vUV = aPos * 0.5 + 0.5;',
+  '  gl_Position = vec4(aPos, 0.0, 1.0);',
+  '}'
+].join('\n');
+
+const FRAG_SRC = [
+'precision highp float;',
+'varying vec2 vUV;',
+'uniform vec2  uRes;',
+'uniform vec2  uGrid;',
+'uniform sampler2D uEye;',
+'uniform sampler2D uGlyph;',
+'uniform vec2  uAtlas;',
+'uniform float uTime;',
+'uniform float uGlitch;',
+'uniform float uSeed;',
+'uniform float uScanY;',
+'/* цвета фона активной темы */',
+'uniform vec3  uBgDeep;',
+'uniform vec3  uBgEdge;',
+'uniform vec3  uBgGlow;',
+'uniform vec3  uBgPulse;',
+'uniform vec3  uBgFar;',
+'uniform vec3  uBgScan;',
+'',
+'float hash11(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }',
+'float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+'',
+'vec4 eyeAt(vec2 cell) {',
+'  vec2 halfCell = 0.5 / uGrid;',
+'  vec2 uv = clamp((cell + 0.5) / uGrid, halfCell, 1.0 - halfCell);',
+'  return texture2D(uEye, uv);',
+'}',
+'',
+'float glyphMask(float gi, vec2 local) {',
+'  float ax = mod(gi, uAtlas.x);',
+'  float ay = floor(gi / uAtlas.x);',
+'  vec2 l = clamp(local, vec2(0.0), vec2(0.9995));',
+'  return texture2D(uGlyph, (vec2(ax, ay) + l) / uAtlas).a;',
+'}',
+'',
+'void main() {',
+'  vec2 gpos = vec2(vUV.x, 1.0 - vUV.y) * uGrid;',
+'  vec2 cell = floor(gpos);',
+'  vec2 local = fract(gpos);',
+'  float g = clamp(uGlitch, 0.0, 1.0);',
+'',
+'  /* --- глитч: горизонтальные сдвиги строк --- */',
+'  if (g > 0.02) {',
+'    float h1 = hash11(cell.y * 1.7 + uSeed * 0.0013);',
+'    float h2 = hash11(cell.y * 3.9 + uSeed * 0.0071 + 5.0);',
+'    float sh = (h1 - 0.5) * 20.0 * g * step(1.0 - 0.12 - 0.78 * g, h2);',
+'    cell.x = mod(cell.x + sh, uGrid.x);',
+'  }',
+'  vec4 eye = eyeAt(cell);',
+'  float gi = floor(eye.a * 255.0 + 0.5);',
+'  vec3 col = eye.rgb;',
+'  float mask = (gi < 0.5) ? 0.0 : glyphMask(gi, local);',
+'',
+'  /* --- блочный глитч: шумовые блоки в цвете темы --- */',
+'  if (g > 0.03) {',
+'    vec2 blk = floor(cell / vec2(7.0, 2.0));',
+'    float bh = hash21(blk * 1.37 + uSeed * 0.0007);',
+'    if (bh < g * 0.20) {',
+'      float pick = hash21(blk + vec2(3.1, 7.7));',
+'      float ni = 12.0 + mod(floor(pick * 5.0), 5.0);',
+'      mask = glyphMask(ni, local);',
+'      col = mix(col, clamp(uBgGlow * 16.0 + 0.05, 0.0, 1.0), 0.82);',
+'    }',
+'  }',
+'',
+'  /* --- хроматический сдвиг каналов --- */',
+'  vec3 ascii;',
+'  if (g > 0.02) {',
+'    float off = 0.075 * g;',
+'    float mR = glyphMask(gi, local + vec2(off, 0.0));',
+'    float mB = glyphMask(gi, local - vec2(off, 0.0));',
+'    ascii = vec3(col.r * mR, col.g * mask, col.b * mB);',
+'  } else {',
+'    ascii = col * mask;',
+'  }',
+'',
+'  /* --- мягкое свечение вокруг ярких ячеек --- */',
+'  vec3 nb = eyeAt(cell + vec2(1.5, 0.0)).rgb + eyeAt(cell - vec2(1.5, 0.0)).rgb',
+'          + eyeAt(cell + vec2(0.0, 1.5)).rgb + eyeAt(cell - vec2(0.0, 1.5)).rgb;',
+'  nb *= 0.25;',
+'  vec3 glow = nb * 0.16 * (0.18 + 0.82 * mask);',
+'',
+'  /* --- кибер-окружение: тёмный градиент в цвете темы + пыль --- */',
+'  float aspect = uRes.x / max(uRes.y, 1.0);',
+'  vec2 p = (vUV - 0.5) * vec2(aspect, 1.0);',
+'  float rr = length(p * vec2(0.95, 1.02));',
+'  vec3 bg = mix(uBgDeep, uBgEdge, smoothstep(0.0, 1.0, vUV.y));',
+'  bg += uBgGlow * exp(-rr * rr * 3.1);',
+'  bg += uBgPulse * (0.55 + 0.45 * sin(p.x * 2.1 - uTime * 0.11))',
+'                 * (0.55 + 0.45 * sin(p.y * 1.7 + uTime * 0.07));',
+'  bg *= 1.0 - 0.52 * smoothstep(0.28, 1.42, rr);',
+'  bg += uBgFar * smoothstep(0.55, 1.45, rr)',
+'                * (0.55 + 0.45 * sin(uTime * 0.29 + 1.2));',
+'  float grain = hash21(floor(gl_FragCoord.xy * 0.5) + vec2(uTime * 41.0, uTime * 27.0)) - 0.5;',
+'  bg += grain * 0.008;',
+'  float scd = (gpos.y - uScanY) / 2.6;',
+'  bg += uBgScan * exp(-scd * scd);',
+'',
+'  /* --- сильный глитч: разгоняем только синий канал --- */',
+'  if (g > 0.30) {',
+'    ascii.r *= 1.0 - 0.20 * g;',
+'    ascii.b *= 1.0 + 0.30 * g;',
+'  }',
+'',
+'  vec3 eyePart = (ascii + glow) * (1.0 + 0.035 * sin(uTime * 1.7));',
+'  vec3 outCol = bg + eyePart;',
+'  gl_FragColor = vec4(outCol, 1.0);',
+'}'
+].join('\n');
+
+class GLRenderer {
+  constructor(cv) {
+    const attrs = {
+      alpha: false, antialias: false, depth: false, stencil: false,
+      premultipliedAlpha: false, preserveDrawingBuffer: false,
+      powerPreference: 'high-performance'
+    };
+    const gl = cv.getContext('webgl', attrs) || cv.getContext('experimental-webgl', attrs);
+    if (!gl) throw new Error('WebGL context unavailable');
+    this.gl = gl;
+    this.kind = 'WebGL';
+    this.eyeTex = gl.createTexture();
+    this.glyphTex = gl.createTexture();
+    this.build();
+  }
+
+  shader(type, src) {
+    const gl = this.gl;
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(sh) || 'unknown shader error';
+      gl.deleteShader(sh);
+      throw new Error(log);
+    }
+    return sh;
+  }
+
+  build() {
+    const gl = this.gl;
+    const vs = this.shader(gl.VERTEX_SHADER, VERT_SRC);
+    const fs = this.shader(gl.FRAGMENT_SHADER, FRAG_SRC);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || 'program link error');
+    }
+    this.prog = prog;
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'aPos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    this.u = {
+      res: gl.getUniformLocation(prog, 'uRes'),
+      grid: gl.getUniformLocation(prog, 'uGrid'),
+      atlas: gl.getUniformLocation(prog, 'uAtlas'),
+      time: gl.getUniformLocation(prog, 'uTime'),
+      glitch: gl.getUniformLocation(prog, 'uGlitch'),
+      seed: gl.getUniformLocation(prog, 'uSeed'),
+      scanY: gl.getUniformLocation(prog, 'uScanY'),
+      bgDeep: gl.getUniformLocation(prog, 'uBgDeep'),
+      bgEdge: gl.getUniformLocation(prog, 'uBgEdge'),
+      bgGlow: gl.getUniformLocation(prog, 'uBgGlow'),
+      bgPulse: gl.getUniformLocation(prog, 'uBgPulse'),
+      bgFar: gl.getUniformLocation(prog, 'uBgFar'),
+      bgScan: gl.getUniformLocation(prog, 'uBgScan')
+    };
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+
+    gl.uniform1i(gl.getUniformLocation(prog, 'uEye'), 0);
+    gl.uniform1i(gl.getUniformLocation(prog, 'uGlyph'), 1);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+  }
+
+  resize() {
+    const gl = this.gl;
+    gl.viewport(0, 0, G.W, G.H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, G.cols, G.rows, 0,
+      gl.RGBA, gl.UNSIGNED_BYTE, G.data);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+  }
+
+  present() {
+    const gl = this.gl;
+    const u = this.u;
+    gl.viewport(0, 0, G.W, G.H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, G.cols, G.rows,
+      gl.RGBA, gl.UNSIGNED_BYTE, G.data);
+
+    gl.useProgram(this.prog);
+    gl.uniform2f(u.res, G.W, G.H);
+    gl.uniform2f(u.grid, G.cols, G.rows);
+    gl.uniform2f(u.atlas, atlas.cols, atlas.rows);
+    gl.uniform1f(u.time, state.t);
+    gl.uniform1f(u.glitch, state.glitch);
+    gl.uniform1f(u.seed, state.glitchSeed);
+    gl.uniform1f(u.scanY, state.scanY);
+
+    /* фон сцены берёт цвета из активной темы (плавный переход) */
+    const TH = themeLive;
+    const d = TH.bgDeep, e = TH.bgEdge, gw = TH.bgGlow;
+    const pu = TH.bgPulse, fa = TH.bgFar, sc = TH.bgScan;
+    gl.uniform3f(u.bgDeep, d[0], d[1], d[2]);
+    gl.uniform3f(u.bgEdge, e[0], e[1], e[2]);
+    gl.uniform3f(u.bgGlow, gw[0], gw[1], gw[2]);
+    gl.uniform3f(u.bgPulse, pu[0], pu[1], pu[2]);
+    gl.uniform3f(u.bgFar, fa[0], fa[1], fa[2]);
+    gl.uniform3f(u.bgScan, sc[0], sc[1], sc[2]);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Canvas2D-фолбэк: тот же кадр, но через fillText                    */
+/* ------------------------------------------------------------------ */
+
+const rgbStr = (r, g, b) => 'rgb(' + r + ',' + g + ',' + b + ')';
+const cssRgb01 = (c) => rgbStr(clampByte(c[0] * 255) | 0,
+                              clampByte(c[1] * 255) | 0,
+                              clampByte(c[2] * 255) | 0);
+
+class CanvasRenderer {
+  constructor(cv) {
+    const ctx = cv.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('Canvas2D context unavailable');
+    this.ctx = ctx;
+    this.kind = 'Canvas2D';
+    this.grad = null;
+    this.gradW = 0;
+    this.gradH = 0;
+    this.lastKey = -1;
+  }
+
+  resize() {
+    this.grad = null;
+    this.lastKey = -1;
+  }
+
+  present() {
+    const ctx = this.ctx;
+    const W = G.W, H = G.H;
+    const tkey = themeIndex * 100 + Math.round(themeMix * 10);
+    if (!this.grad || this.gradW !== W || this.gradH !== H || this.lastKey !== tkey) {
+      const TH = themeLive;
+      const inner = [
+        TH.bgDeep[0] * 3.2 + TH.bgGlow[0] * 1.4,
+        TH.bgDeep[1] * 3.2 + TH.bgGlow[1] * 1.4,
+        TH.bgDeep[2] * 3.2 + TH.bgGlow[2] * 1.4
+      ];
+      const mid = [TH.bgDeep[0] * 1.6, TH.bgDeep[1] * 1.6, TH.bgDeep[2] * 1.6];
+      const outer = [TH.bgEdge[0] * 1.1, TH.bgEdge[1] * 1.1, TH.bgEdge[2] * 1.1];
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.04,
+                                         W * 0.5, H * 0.48, Math.max(W, H) * 0.72);
+      g.addColorStop(0, cssRgb01(inner));
+      g.addColorStop(0.5, cssRgb01(mid));
+      g.addColorStop(1, cssRgb01(outer));
+      this.grad = g;
+      this.gradW = W;
+      this.gradH = H;
+      this.lastKey = tkey;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = this.grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.font = '700 ' + atlas.fontPx + 'px ' + FONT_STACK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const data = G.data, cols = G.cols, rows = G.rows;
+    const cw = G.cellW, ch = G.cellH;
+    const glyphs = atlas.glyphs;
+    let lastKey = -1;
+    for (let r = 0; r < rows; r++) {
+      const y = r * ch + ch * 0.52;
+      for (let c = 0; c < cols; c++) {
+        const i = (r * cols + c) * 4;
+        const ci = data[i + 3];
+        if (!ci) continue;
+        const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+        if (key !== lastKey) {
+          lastKey = key;
+          ctx.fillStyle = rgbStr(data[i], data[i + 1], data[i + 2]);
+        }
+        ctx.fillText(glyphs[ci], c * cw + cw * 0.5, y);
+      }
+    }
+    this.lastKey = tkey;
+  }
+}
+
+let renderer = null;
+
+function replaceCanvas() {
+  const old = canvas;
+  const nc = document.createElement('canvas');
+  nc.id = 'eye';
+  old.parentNode.replaceChild(nc, old);
+  canvas = nc;
+  canvas.width = G.W;
+  canvas.height = G.H;
+}
+
+function createRenderer() {
+  const forced2d = /[?&]renderer=2d/i.test(location.search);
+  if (!forced2d) {
+    try {
+      renderer = new GLRenderer(canvas);
+      return;
+    } catch (err) {
+      console.warn('[eye] WebGL недоступен, перехожу на Canvas2D:', err && err.message);
+      replaceCanvas();
+    }
+  }
+  renderer = new CanvasRenderer(canvas);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Ввод: курсор по всему рабочему столу, SPACE, стрелки ← / →          */
+/* ------------------------------------------------------------------ */
+
+function markPointer(x, y) {
+  state.mouseX = x;
+  state.mouseY = y;
+  state.mouseSeen = performance.now();
+}
+
+const hasPointer = ('PointerEvent' in window);
+
+window.addEventListener(hasPointer ? 'pointermove' : 'mousemove', (e) => {
+  markPointer(e.clientX, e.clientY);
+}, { passive: true });
+
+/* --- ОТКЛЮЧЕНО: нажатие левой кнопки мыши больше ничего не запускает.
+   Обработчик pointerdown / mousedown снят полностью: клик не вызывает
+   triggerGlitch(), не «пугает» зрачок и не форсирует моргание.
+   Остаются только плавное слежение глаза за курсором (pointermove /
+   mousemove) и естественное моргание по таймеру. Если клик-реакцию
+   когда-нибудь понадобится вернуть — раскомментировать блок ниже и
+   выставить CLICK_GLITCH_ENABLED = true.
+
+window.addEventListener(hasPointer ? 'pointerdown' : 'mousedown', (e) => {
+  if (e.button !== undefined && e.button !== 0) return;
+  markPointer(e.clientX, e.clientY);
+  triggerGlitch(0.85);
+  state.startle = Math.min(1, state.startle + 1.0);
+  queueBlink();
+}, { passive: true });
+
+*/
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.key === ' ') {
+    queueBlink();
+    state.startle = Math.min(1, state.startle + 0.35);
+    e.preventDefault();
+    return;
+  }
+
+  /* одиночное нажатие ← / → переключает 7 цветовых тем по кругу.
+     preventDefault здесь намеренно НЕ вызывается. */
+  if (e.key === 'ArrowRight') {
+    if (!e.repeat) setTheme(themeIndex + 1);
+    return;
+  }
+  if (e.key === 'ArrowLeft') {
+    if (!e.repeat) setTheme(themeIndex - 1);
+    return;
+  }
+
+  switch (e.key) {
+    case 'ArrowUp':   state.pitchOff = Math.max(-0.35, state.pitchOff - 0.05); break;
+    case 'ArrowDown': state.pitchOff = Math.min(0.35, state.pitchOff + 0.05); break;
+    case '0': state.yawOff = 0; state.pitchOff = 0; break;
+    default: break;
+  }
+});
+
+window.addEventListener('contextmenu', (e) => {
+  /* в оконном режиме браузера меню не нужно; в Lively его показывает оболочка */
+  if (!isLively) e.preventDefault();
+});
+
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.warn('[eye] WebGL context lost');
+});
+
+/* ------------------------------------------------------------------ */
+/*  Телеметрия по краям кадра                                         */
+/* ------------------------------------------------------------------ */
+
+const fmtSigned = (v) => (v >= 0 ? '+' : '-') + Math.abs(v).toFixed(2);
+const fmtPad = (v) => {
+  const n = Math.round(v);
+  const s = Math.abs(n).toString().padStart(4, '0');
+  return (n < 0 ? '-' : '+') + s;
+};
+const fmtBlink = (v) => String(v).padStart(3, '0');
+
+function updateHud() {
+  const s = state;
+  const mode = isLively ? 'DESKTOP' : 'BROWSER';
+  const th = THEMES[themeIndex];
+  hudTL.innerHTML =
+    '<span class="k">OPTIC.FLORA</span> // v3.0  ' + th.name + '\n' +
+    'THEME ' + (themeIndex + 1) + '/7  ' + th.label + '\n' +
+    'FPS ' + s.fps.toFixed(1) + '   YAW ' + fmtSigned(s.yaw) +
+    '   PITCH ' + fmtSigned(s.pitch) + '\n' +
+    'TRACK X' + fmtPad(s.trackX) + ' Y' + fmtPad(s.trackY) + '\n' +
+    'PUPIL ' + s.pupil.toFixed(3) + '   BLINK ' + fmtBlink(s.blinks) + '   ' + mode;
+  hudBR.textContent = renderer.kind + '  ·  ' + G.cols + 'x' + G.rows
+    + '  ·  ' + G.W + 'x' + G.H + '  ·  BLOOM ' + bloom.count;
+  hudTC.textContent = (performance.now() - s.mouseSeen) > 4200
+    ? '· AUTONOMOUS GAZE ·' : '';
+}
+
+/* ------------------------------------------------------------------ */
+/*  Главный цикл                                                      */
+/* ------------------------------------------------------------------ */
+
+let lastMs = performance.now();
+let hudTimer = 0;
+let resizeTimer = 0;
+let benchAcc = 0;
+let benchPresent = 0;
+let benchN = 0;
+
+function frame(ms) {
+  requestAnimationFrame(frame);
+  const dtRaw = (ms - lastMs) / 1000;
+  lastMs = ms;
+  const dt = Math.min(Math.max(dtRaw, 0.0004), 0.05);
+  if (dtRaw > 0.0006) state.fps = state.fps * 0.92 + (1 / dtRaw) * 0.08;
+
+  updateState(dt);
+  lerpTheme(dt);
+  updateBloom(state.t, dt);
+  const tShade = performance.now();
+  shadeFrame();
+  const tPresent = performance.now();
+  renderer.present();
+  if (state.stats) {
+    benchAcc += tPresent - tShade;
+    benchPresent += performance.now() - tPresent;
+    benchN++;
+    if (benchN >= 120) {
+      console.log('[eye] shade ' + (benchAcc / benchN).toFixed(2) + ' ms · present '
+        + (benchPresent / benchN).toFixed(2) + ' ms · fps ' + state.fps.toFixed(1));
+      benchAcc = 0; benchPresent = 0; benchN = 0;
+    }
+  }
+
+  hudTimer -= dt;
+  if (hudTimer <= 0) {
+    hudTimer = 0.24;
+    updateHud();
+  }
+}
+
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    rebuildAll();
+    lastMs = performance.now();
+  }, 110);
+}, { passive: true });
+
+document.addEventListener('visibilitychange', () => {
+  pausedEl.style.display = document.hidden ? 'flex' : 'none';
+  lastMs = performance.now();
+});
+
+/* ------------------------------------------------------------------ */
+/*  Старт                                                             */
+/* ------------------------------------------------------------------ */
+
+function start() {
+  /* отладочные параметры: ?yaw=0&pitch=0&blink=0&pupil=0.15&glitch=0&stats=1&theme=2 */
+  const qp = new URLSearchParams(location.search);
+  const qf = (k) => {
+    if (!qp.has(k)) return null;
+    const v = parseFloat(qp.get(k));
+    return isFinite(v) ? v : null;
+  };
+  const qYaw = qf('yaw');
+  const qPitch = qf('pitch');
+  state.stats = qp.has('stats');
+  if (qYaw !== null || qPitch !== null || qp.has('blink')) {
+    state.debugLock = true;
+    state.debugYaw = qYaw === null ? 0 : qYaw;
+    state.debugPitch = qPitch === null ? 0 : qPitch;
+    state.debugBlink = qf('blink') === null ? 0 : qf('blink');
+    state.debugPupil = qf('pupil');
+    state.debugGlitch = qf('glitch');
+  }
+
+  /* ?theme=1..7 — сразу стартовать на нужной теме */
+  if (qp.has('theme')) {
+    const qTheme = (parseInt(qp.get('theme'), 10) || 1) - 1;
+    themeIndex = ((qTheme % THEMES.length) + THEMES.length) % THEMES.length;
+    copyTheme(themeLive, THEMES[themeIndex]);
+    copyTheme(themeFrom, THEMES[themeIndex]);
+    copyTheme(themeTo, THEMES[themeIndex]);
+    themeMix = 1;
+  }
+
+  rebuildAll();
+  createRenderer();
+  renderer.resize();
+  console.log('[eye] renderer=' + renderer.kind + ' grid=' + G.cols + 'x' + G.rows
+    + ' cell=' + G.cellW.toFixed(2) + 'x' + G.cellH.toFixed(2)
+    + ' canvas=' + G.W + 'x' + G.H + ' blooms=' + bloom.count
+    + ' theme=' + THEMES[themeIndex].name + ' live=' + isLively);
+  document.title = 'cyber eye blooms — ' + THEMES[themeIndex].name;
+  window.__eye = {
+    state: state, G: G, atlas: atlas, bloom: bloom, THEMES: THEMES,
+    get renderer() { return renderer; },
+    get theme() { return THEMES[themeIndex].name; },
+    queueBlink: queueBlink, triggerGlitch: triggerGlitch, setTheme: setTheme
+  };
+  updateHud();
+  requestAnimationFrame((t) => {
+    lastMs = t;
+    frame(t);
+  });
+}
+
+try {
+  start();
+} catch (err) {
+  console.error('[eye] fatal:', err);
+  document.title = 'cyber eye blooms — error';
+  hudTL.textContent = 'ERROR: ' + (err && err.message ? err.message : err);
+}
+
+})();
+</script>
+</body>
+</html>
