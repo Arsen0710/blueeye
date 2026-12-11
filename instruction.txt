@@ -1,0 +1,28 @@
+Инструкция по установке обоев на Виндоус 10/11. 
+
+Переходим по ссылке https://www.google.com/url?sa=i&source=web&rct=j&url=https://github.com/lively-community/lively/releases&ved=2ahUKEwiMwsmWgLyYAxWvGBAIHaAmI8UQy_kOegkIAggACPIJEAM&opi=89978449&cd&psig=AOvVaw1GfWdrohvrMb0d5tPOjla2&ust=1796551008174000      и скачиваем 2 нужных файла .exe и .zip.
+
+2) устанавливаем lively wallpaper и запоминаем куда вы установили.
+
+3) .zip извлекаем в любую папку
+
+4) находим в ней Cef и выносим на рабочий стол для удобства
+
+5) заходим в папку lively wallpaper (туда куда вы ее скачали) и находим папку
+plugins, открываем ее.
+
+6) переносим Cef в Plugins
+
+7) заходим в lively wallpaper и открываем
+настройки.
+
+8) в настройках сверху переключаемся на
+обои и в разделе Веб-браузер выбираем
+CefSharp
+
+⬆️⬆️⬆️ это нужно сделать 1 раз, далее установка новых обоев из этого тгк будет занимать буквально 10 секунд!
+
+9) переносим cyber_blue_eye.html (файл выше) в поле lively wallpaper.
+
+10) нажимаем ок
+Обои установлены!
